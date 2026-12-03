@@ -1143,18 +1143,18 @@ struct Face {
 
 fn face_of(cfg: &DeviceConfig, shut: bool) -> Face {
     let open = &cfg.display;
-    if shut {
-        if let Some(cover) = &open.folded {
-            let density = if cover.density == 0 { open.density } else { cover.density };
-            return Face {
-                rotation: cover.rotation,
-                mode: Some((cover.mode_width, cover.mode_height)),
-                touch: cover.touch.clone(),
-                backlight: cover.backlight.clone(),
-                density: density as f32 / 160.0,
-                corners: cover.corner_radius as f32,
-            };
-        }
+    if shut
+        && let Some(cover) = &open.folded
+    {
+        let density = if cover.density == 0 { open.density } else { cover.density };
+        return Face {
+            rotation: cover.rotation,
+            mode: Some((cover.mode_width, cover.mode_height)),
+            touch: cover.touch.clone(),
+            backlight: cover.backlight.clone(),
+            density: density as f32 / 160.0,
+            corners: cover.corner_radius as f32,
+        };
     }
     Face {
         rotation: open.rotation,

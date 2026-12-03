@@ -673,13 +673,13 @@ pub mod kms {
                         let (w, h) = m.size();
                         (w as u32, h as u32)
                     });
-                if let Some(want) = mode {
-                    if size != Some(want) {
-                        if let Some(size) = size {
-                            saw.push(size);
-                        }
-                        continue;
+                if let Some(want) = mode
+                    && size != Some(want)
+                {
+                    if let Some(size) = size {
+                        saw.push(size);
                     }
+                    continue;
                 }
                 panel = Some(info);
                 break;

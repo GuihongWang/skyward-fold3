@@ -153,5 +153,5 @@ strength = { lightest = 0.5, strongest = 1.0 }
 # recovery is built on top of.
 [stock]
 version = "OS3.0.304.0.WMVCNXM"
-package = "https://hugeota.d.miui.com/OS3.0.304.0.WMVCNXM/babylon-ota_full-OS3.0.304.0.WMVCNXM-user-16.0-c94b3b1f6e.zip"
+package = "https://bkt-sgp-miui-ota-update-alisgp.oss-ap-southeast-1.aliyuncs.com/OS3.0.304.0.WMVCNXM/babylon-ota_full-OS3.0.304.0.WMVCNXM-user-16.0-c94b3b1f6e.zip"
 recovery = "5b60decda2f4c6f902460ed44d3d5c5356c73711760bc268e01c6e30e17b96e7"
