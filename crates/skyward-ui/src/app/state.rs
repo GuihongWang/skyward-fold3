@@ -37,6 +37,10 @@ pub struct State {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// The phone has a cover screen, which the settings then offer.
+    pub has_cover: bool,
+    /// Show the cover screen rather than the inner one.
+    pub cover: bool,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -211,6 +215,8 @@ impl Default for State {
             vibrate: true,
             vibration: SLIDER_START,
             file_transfer: true,
+            has_cover: false,
+            cover: false,
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

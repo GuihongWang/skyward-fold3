@@ -616,6 +616,10 @@ both_slots = "La nuova versione viene scritta nella partizione recovery dello sl
 reboot_to_use = "Dopo l'aggiornamento, riavvia in recovery per usare la nuova versione."
 
 [settings]
+which_screen = "Quale schermo"
+screen = "Schermo"
+inner_screen = "Schermo interno"
+cover_screen = "Schermo esterno"
 light_mode = "Modalità chiara"
 dark_mode = "Modalità scura"
 brightness = "Luminosità"
@@ -877,6 +881,7 @@ in_about = "Impostazioni > Info sul telefono"
 in_specs = "Impostazioni > Info sul telefono > Tutte le specifiche"
 
 [search.keys]
+which_screen = "screen display schermo"
 wlan = "rete internet connessione"
 dual_boot = "doppio avvio secondo sistema"
 install = "installa installazione flashare pacchetto"

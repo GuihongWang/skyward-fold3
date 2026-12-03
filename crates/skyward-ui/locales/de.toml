@@ -611,6 +611,10 @@ both_slots = "Die neue Version kommt in die recovery-Partition des Slots, der al
 reboot_to_use = "Starte nach dem Update ins Recovery neu, um die neue Version zu nutzen."
 
 [settings]
+which_screen = "Welcher Bildschirm"
+screen = "Bildschirm"
+inner_screen = "Innendisplay"
+cover_screen = "Außendisplay"
 light_mode = "Heller Modus"
 dark_mode = "Dunkler Modus"
 brightness = "Helligkeit"
@@ -871,6 +875,7 @@ in_about = "Einstellungen > Über das Telefon"
 in_specs = "Einstellungen > Über das Telefon > Alle Spezifikationen"
 
 [search.keys]
+which_screen = "screen display bildschirm anzeige"
 wlan = "netzwerk internet drahtlos funknetz"
 dual_boot = "zweitsystem hauptsystem systemwechsel"
 install = "installieren flashen aufspielen"

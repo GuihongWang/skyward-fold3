@@ -66,6 +66,7 @@ pub const ENTRIES: &[Entry] = &[
     entry(SETTINGS, HOME, Screen::Settings, keys::SETTINGS),
     entry(texts::settings::DARK_MODE, SETTINGS, Screen::Settings, keys::DARK_MODE),
     entry(texts::settings::SCREEN_BRIGHTNESS, SETTINGS, Screen::Settings, keys::BRIGHTNESS),
+    entry(texts::settings::WHICH_SCREEN, SETTINGS, Screen::Settings, keys::WHICH_SCREEN),
     entry(page::SCREEN_TIMEOUT, SETTINGS, Screen::ScreenOff, keys::SCREEN_TIMEOUT),
     entry(texts::settings::VIBRATION_INTENSITY, SETTINGS, Screen::Settings, keys::VIBRATION_INTENSITY),
     entry(texts::settings::TOUCH_VIBRATION, SETTINGS, Screen::Settings, keys::TOUCH_VIBRATION),

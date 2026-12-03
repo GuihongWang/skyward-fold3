@@ -616,6 +616,10 @@ both_slots = "A nova versão vai para a partição recovery do slot que inicia e
 reboot_to_use = "Depois de atualizar, reinicie no recovery para usar a nova versão."
 
 [settings]
+which_screen = "Qual tela"
+screen = "Tela"
+inner_screen = "Tela interna"
+cover_screen = "Tela externa"
 light_mode = "Modo claro"
 dark_mode = "Modo escuro"
 brightness = "Brilho"
@@ -877,6 +881,7 @@ in_about = "Configurações > Sobre o telefone"
 in_specs = "Configurações > Sobre o telefone > Todas as especificações"
 
 [search.keys]
+which_screen = "screen display tela"
 wlan = "rede internet conexao"
 dual_boot = "segundo sistema trocar"
 install = "instalar flashar pacote"

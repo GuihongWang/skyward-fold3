@@ -301,6 +301,47 @@ pub struct Display {
     /// sliding over another rounds its leading corners to it.
     #[serde(default)]
     pub corner_radius: u32,
+    /// How far the panel is turned clockwise from the way the phone is
+    /// held, in degrees. 90 and 270 swap the kernel mode's width and height
+    /// for the pages, which are then drawn turned so they show upright.
+    #[serde(default)]
+    pub rotation: u16,
+    /// The kernel mode of this panel, when the phone has more than one and
+    /// this is not whichever is connected first. Both zero means the first
+    /// connected panel.
+    #[serde(default)]
+    pub mode_width: u32,
+    #[serde(default)]
+    pub mode_height: u32,
+    /// The touchscreen's input device name. Empty means the first one.
+    #[serde(default)]
+    pub touch: String,
+    /// The backlight device under /sys/class/backlight. Empty means
+    /// panel0-backlight, or the only backlight.
+    #[serde(default)]
+    pub backlight: String,
+    /// The panel used while the phone is shut, on a fold with a cover
+    /// screen. The open panel is this display itself. The lid switch says
+    /// which one the user is looking at.
+    #[serde(default)]
+    pub folded: Option<Folded>,
+}
+
+/// The cover screen of a fold, shown while the phone is shut.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Folded {
+    pub width: u32,
+    pub height: u32,
+    #[serde(default)]
+    pub density: u32,
+    #[serde(default)]
+    pub corner_radius: u32,
+    #[serde(default)]
+    pub rotation: u16,
+    pub mode_width: u32,
+    pub mode_height: u32,
+    pub touch: String,
+    pub backlight: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -511,6 +552,38 @@ impl DeviceConfig {
 
     pub fn parse(text: &str) -> Result<Self> {
         let cfg: DeviceConfig = toml::from_str(text).context("parse device config")?;
+        ensure!(
+            matches!(cfg.display.rotation, 0 | 90 | 180 | 270),
+            "[display] rotation: {} is not 0, 90, 180 or 270",
+            cfg.display.rotation
+        );
+        let mode = (cfg.display.mode_width, cfg.display.mode_height);
+        ensure!(
+            mode == (0, 0) || (mode.0 > 0 && mode.1 > 0),
+            "[display] mode_width and mode_height are both set, or neither"
+        );
+        if let Some(folded) = &cfg.display.folded {
+            ensure!(
+                matches!(folded.rotation, 0 | 90 | 180 | 270),
+                "[display.folded] rotation: {} is not 0, 90, 180 or 270",
+                folded.rotation
+            );
+            ensure!(
+                folded.width > 0
+                    && folded.height > 0
+                    && folded.mode_width > 0
+                    && folded.mode_height > 0,
+                "[display.folded] names the picture and the kernel mode"
+            );
+            ensure!(
+                !folded.touch.is_empty(),
+                "[display.folded] names its touchscreen"
+            );
+            ensure!(
+                !folded.backlight.is_empty(),
+                "[display.folded] names its backlight"
+            );
+        }
         for log in &cfg.wipe.logs {
             let path = Path::new(log);
             let plain = path.components().all(|c| matches!(c, std::path::Component::RootDir | std::path::Component::Normal(_)));
@@ -627,6 +700,20 @@ mod tests {
         for command in ramdisk::COMMANDS {
             assert_eq!(folder(command), folder(ramdisk::RECOVERY), "{command}");
         }
+    }
+
+    #[test]
+    fn a_panel_turns_by_a_quarter() {
+        let with = |rotation: u16| {
+            DeviceConfig::parse(&format!(
+                "[device]\ncodename = \"x\"\n[display]\nrotation = {rotation}\n"
+            ))
+        };
+        assert_eq!(with(270).unwrap().display.rotation, 270);
+        assert!(with(45).is_err(), "not a quarter turn");
+        let plain = DeviceConfig::parse("[device]\ncodename = \"x\"\n").unwrap();
+        assert_eq!(plain.display.rotation, 0);
+        assert!(plain.display.folded.is_none());
     }
 
     #[test]
@@ -820,6 +907,10 @@ mod tests {
             (include_str!("../../../devices/miro.toml"), "OS3.0.305.0.WOMCNXM"),
             (include_str!("../../../devices/annibale.toml"), "OS3.0.307.0.WPKCNXM"),
             (include_str!("../../../devices/warsaw.toml"), "OS3.0.309.0.WHPCNXM"),
+            (
+                include_str!("../../../devices/babylon.toml"),
+                "OS3.0.304.0.WMVCNXM",
+            ),
         ] {
             let stock = DeviceConfig::parse(text).unwrap().stock.expect("a stock build to build on");
             assert_eq!(stock.version, version);

@@ -606,6 +606,10 @@ both_slots = "新しいバージョンは、次回起動するスロットの re
 reboot_to_use = "アップデート後、リカバリモードへ再起動すると新しいバージョンを使用できます。"
 
 [settings]
+which_screen = "どの画面"
+screen = "画面"
+inner_screen = "内側の画面"
+cover_screen = "カバー画面"
 light_mode = "ライトモード"
 dark_mode = "ダークモード"
 brightness = "明るさ"
@@ -865,6 +869,7 @@ in_about = "設定 > デバイス情報"
 in_specs = "設定 > デバイス情報 > すべての仕様"
 
 [search.keys]
+which_screen = "screen display gamen"
 wlan = "waifai nettowaku musen"
 dual_boot = "dyuarubuto duarubuto sekandoshisutemu kirikae"
 install = "insutoru furasshu yaku"

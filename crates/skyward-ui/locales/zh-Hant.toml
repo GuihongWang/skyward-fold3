@@ -606,6 +606,10 @@ both_slots = "新版本將寫入下次啟動所用槽位的 recovery 分割區�
 reboot_to_use = "更新完成後，重新啟動到復原模式即可使用新版本。"
 
 [settings]
+which_screen = "顯示螢幕"
+screen = "螢幕"
+inner_screen = "內螢幕"
+cover_screen = "外螢幕"
 light_mode = "淺色模式"
 dark_mode = "深色模式"
 brightness = "亮度"
@@ -865,6 +869,7 @@ in_about = "設定 > 關於手機"
 in_specs = "設定 > 關於手機 > 全部規格與資訊"
 
 [search.keys]
+which_screen = "xianshipingmu xspm neiping waiping screen display"
 wlan = "wuxianwangluo wxwl wangluo wl lianwang"
 dual_boot = "shuangxitong sxt qiehuanxitong qhxt duoxitong dxt"
 install = "anzhuang az shuaji sj"

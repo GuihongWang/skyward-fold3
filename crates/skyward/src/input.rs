@@ -189,12 +189,15 @@ pub struct Inputs {
     seen: HashSet<PathBuf>,
     /// What the touchscreen is told each time its panel is taken in.
     touch_writes: Vec<Write>,
+    /// The touchscreen to follow, by its input device name. Empty means
+    /// the first direct one, which is every phone but a fold.
+    touch: String,
     w: f32,
     h: f32,
 }
 
 impl Inputs {
-    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>) -> Result<Self> {
+    pub fn open(w: u32, h: u32, touch_writes: Vec<Write>, touch: &str) -> Result<Self> {
         let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
         if fd < 0 {
             return Err(io::Error::last_os_error()).context("create inotify instance");
@@ -215,6 +218,7 @@ impl Inputs {
             buttons: Vec::new(),
             seen: HashSet::new(),
             touch_writes,
+            touch: touch.to_string(),
             w: w as f32,
             h: h as f32,
         };
@@ -223,6 +227,27 @@ impl Inputs {
             eprintln!("no touch panel yet; waiting for one to appear under /dev/input");
         }
         Ok(inputs)
+    }
+
+    /// Follow the touchscreen named `touch` at the new picture size. A fold
+    /// calls this when the lid opens or shuts and the other panel is shown.
+    pub fn follow(&mut self, w: u32, h: u32, touch: &str) -> Result<()> {
+        self.w = w as f32;
+        self.h = h as f32;
+        if self.touch == touch && self.panel.is_some() {
+            return Ok(());
+        }
+        self.touch = touch.to_string();
+        self.panel = None;
+        self.seen.clear();
+        for (path, _) in &self.buttons {
+            self.seen.insert(path.clone());
+        }
+        self.scan()?;
+        if self.panel.is_none() {
+            eprintln!("no touch panel named {touch:?} yet");
+        }
+        Ok(())
     }
 
     /// Take in the devices under /dev/input not seen before: the first
@@ -240,7 +265,8 @@ impl Inputs {
                 .is_some_and(|a| a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X) && a.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y));
             let keys = dev.supported_keys().is_some_and(|k| KEYS.iter().any(|c| k.contains(*c)));
             eprintln!("input {}: {:?} direct={direct} multitouch={mt} keys={keys}", path.display(), dev.name().unwrap_or("?"));
-            if direct && mt && self.panel.is_none() {
+            let wanted = self.touch.is_empty() || dev.name() == Some(self.touch.as_str());
+            if direct && mt && wanted && self.panel.is_none() {
                 self.wakeful.add(dev.as_raw_fd())?;
                 self.panel = Some(Panel::new(path, dev)?);
                 for w in &self.touch_writes {

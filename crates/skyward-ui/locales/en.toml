@@ -694,6 +694,10 @@ both_slots = "The new version goes into the recovery partition of the slot that 
 reboot_to_use = "Once updated, reboot to recovery to use the new version."
 
 [settings]
+which_screen = "Which screen"
+screen = "Screen"
+inner_screen = "Inner screen"
+cover_screen = "Cover screen"
 light_mode = "Light mode"
 dark_mode = "Dark mode"
 brightness = "Brightness"
@@ -990,6 +994,7 @@ in_specs = "Settings > About phone > All specs"
 # them in Latin ones. The English words answer in every language, so the
 # names every language borrows, such as adb and ota, are given here alone.
 [search.keys]
+which_screen = "screen display"
 wlan = "wifi wlan"
 dual_boot = "dualboot multiboot linux"
 install = "install"

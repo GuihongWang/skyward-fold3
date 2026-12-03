@@ -104,6 +104,22 @@ impl Backlight {
             .or(dirs.first())
             .ok_or_else(|| anyhow!("no backlight device"))?
             .clone();
+        Self::from_dir(dir, 0)
+    }
+
+    /// The backlight named `name` under /sys/class/backlight, such as a
+    /// fold's cover panel.
+    fn open_named(name: &str) -> Result<Self> {
+        let dir = PathBuf::from("/sys/class/backlight").join(name);
+        let index = name
+            .chars()
+            .find(|c| c.is_ascii_digit())
+            .and_then(|c| c.to_digit(10))
+            .unwrap_or(0);
+        Self::from_dir(dir, index)
+    }
+
+    fn from_dir(dir: PathBuf, index: u32) -> Result<Self> {
         let read = |name: &str| -> Result<u32> {
             fs::read_to_string(dir.join(name))
                 .with_context(|| format!("read {}/{name}", dir.display()))?
@@ -111,7 +127,15 @@ impl Backlight {
                 .parse()
                 .with_context(|| format!("parse {name}"))
         };
-        let top = normal_max(read("max_brightness")?)?;
+        let raw = read("max_brightness")?;
+        let top = match normal_max(raw, index) {
+            Ok(top) => top,
+            Err(e) if index != 0 => {
+                eprintln!("backlight {}: {e:#}", dir.display());
+                raw
+            }
+            Err(e) => return Err(e),
+        };
         let level = read("brightness")?;
         Ok(Backlight { path: dir.join("brightness"), top, level })
     }
@@ -148,9 +172,9 @@ const NORMAL_MAX: [(&str, &str); 3] = [
 /// Above it the panel runs in high brightness mode, which the stock system
 /// keeps for strong sunlight and its slider does not reach. The panel the
 /// display driver booted with gives that maximum in the device tree.
-fn normal_max(max: u32) -> Result<u32> {
-    let param = "/sys/module/msm_drm/parameters/dsi_display0";
-    let boot = fs::read_to_string(param).with_context(|| format!("read {param}"))?;
+fn normal_max(max: u32, index: u32) -> Result<u32> {
+    let param = format!("/sys/module/msm_drm/parameters/dsi_display{index}");
+    let boot = fs::read_to_string(&param).with_context(|| format!("read {param}"))?;
     // The panel's node, then its configuration after a colon, as in
     // "qcom,mdss_dsi_m1_42_02_0a_dsc_cmd:"; the driver takes no name
     // without the colon either.
@@ -1105,6 +1129,55 @@ fn job_end(end: filework::End) -> JobEnd {
     }
 }
 
+/// Which panel the pages are drawn on. A fold has two: the open one, and
+/// the cover used while the phone is shut.
+struct Face {
+    rotation: u16,
+    /// Kernel mode size, or the first connected panel when none is named.
+    mode: Option<(u32, u32)>,
+    touch: String,
+    backlight: String,
+    density: f32,
+    corners: f32,
+}
+
+fn face_of(cfg: &DeviceConfig, shut: bool) -> Face {
+    let open = &cfg.display;
+    if shut {
+        if let Some(cover) = &open.folded {
+            let density = if cover.density == 0 { open.density } else { cover.density };
+            return Face {
+                rotation: cover.rotation,
+                mode: Some((cover.mode_width, cover.mode_height)),
+                touch: cover.touch.clone(),
+                backlight: cover.backlight.clone(),
+                density: density as f32 / 160.0,
+                corners: cover.corner_radius as f32,
+            };
+        }
+    }
+    Face {
+        rotation: open.rotation,
+        mode: (open.mode_width > 0 && open.mode_height > 0).then_some((open.mode_width, open.mode_height)),
+        touch: open.touch.clone(),
+        backlight: open.backlight.clone(),
+        density: open.density as f32 / 160.0,
+        corners: open.corner_radius as f32,
+    }
+}
+
+fn open_face(face: &Face) -> Result<(KmsSurface, Backlight, u32, u32)> {
+    let mut surface = KmsSurface::open_sized("/dev/dri/card0", face.mode)?;
+    surface.orient(face.rotation);
+    let (w, h) = surface.size();
+    let backlight = if face.backlight.is_empty() {
+        Backlight::open()?
+    } else {
+        Backlight::open_named(&face.backlight)?
+    };
+    Ok((surface, backlight, w, h))
+}
+
 /// Run the pages. What `request`, read from misc, asks for decides the
 /// first of them; asking for nothing, they start at `start`. `programs`
 /// are the phone's own that the recovery keeps running: the
@@ -1166,6 +1239,12 @@ struct Pages<'a> {
     blanked: bool,
     /// When the panel gone dark began to rest.
     rested_at: Option<Instant>,
+    /// Which panel is showing: false for the open one, true for the cover
+    /// used while the phone is shut, on a fold with one.
+    shut: bool,
+    /// The panel not being looked at, kept open and scanning with its
+    /// backlight off, so showing it again resumes that same client.
+    parked: Option<(KmsSurface, Backlight, bool)>,
     /// Started for fastboot, the port goes to the phone's own fastbootd. The
     /// page says whether it came up and how far a computer has the port;
     /// why it did not come up goes to the kernel log and on screen.
@@ -1259,8 +1338,13 @@ impl<'a> Pages<'a> {
         untaken(&mut unread.battery, "the battery", battery.as_ref().err())?;
         let info = skyward_info::collect_with(cfg, battery.unwrap_or_default())?;
         let fonts = Fonts::load(font, 0, mono)?;
-        let mut surface = KmsSurface::open("/dev/dri/card0")?;
-        let (w, h) = surface.size();
+        // Which panel to show is a setting, read before the panel is opened.
+        // A phone without a cover screen always shows its one panel.
+        let kept = settings::read()?;
+        let shut = cfg.display.folded.is_some()
+            && matches!(&kept, skyward_ui::settings::Kept::Settings(s) if s.screen == "cover");
+        let initial = face_of(cfg, shut);
+        let (mut surface, backlight, w, h) = open_face(&initial)?;
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
         // running again finds it as the earlier run left it, at rest where the
@@ -1273,11 +1357,21 @@ impl<'a> Pages<'a> {
             surface.settle()?;
         }
         eprintln!("display {}", surface.describe());
-        let inputs = Inputs::open(w, h, cfg.touch.writes.clone())?;
+        let inputs = Inputs::open(w, h, cfg.touch.writes.clone(), &initial.touch)?;
         let started = Instant::now();
         let control = Control::open()?;
-        let haptics = cfg.haptics.as_ref().map(Haptics::open).transpose()?;
-        let backlight = Backlight::open()?;
+        // The motor is not what draws the pages. One that is configured and does
+        // not come up must not end the recovery: ending it closes the display,
+        // the panel goes off, and init starts the recovery again, so the screen
+        // never stays on. The 17 Pro Max's CS40L26 stays unbound in recovery and
+        // leaves no force-feedback device.
+        let haptics = match cfg.haptics.as_ref().map(Haptics::open).transpose() {
+            Ok(opened) => opened,
+            Err(e) => {
+                skyward_sys::kmsg(&format!("the vibration motor is not used: {e:#}"))?;
+                None
+            }
+        };
         let first = match &request.work {
             Work::Fastboot => Screen::Fastboot,
             Work::PromptWipeData => Screen::CantStart,
@@ -1294,17 +1388,20 @@ impl<'a> Pages<'a> {
             | Work::SwitchSystem { .. }
             | Work::SystemStopped => start,
         };
-        let mut app = App::new(first, w, h, cfg.display.density as f32 / 160.0);
-        app.set_screen_corners(cfg.display.corner_radius as f32);
+        let mut app = App::new(first, w, h, initial.density);
+        app.set_screen_corners(initial.corners);
         // The settings kept from the starts before are back before the first
         // frame, and before file transfer starts with its switch and the time
         // zone. The pages speak the language chosen then, or else the one the
         // system named with the work it asks for, or the one the installed
         // system is built to start in, or else the one they last spoke.
-        let kept = settings::read()?;
         let locale = request.locale.as_deref().or(info.locale.as_deref());
         let named = locale.map(Lang::for_locale).transpose()?;
         app.take_settings(kept.settings(), named);
+        app.state.has_cover = cfg.display.folded.is_some();
+        if !app.state.has_cover {
+            app.state.cover = false;
+        }
         let keeper = Keeper::new(&kept);
         skyward_sys::kmsg(&format!(
             "the pages speak {:?}, {}, and the locale named is {}",
@@ -1418,6 +1515,8 @@ impl<'a> Pages<'a> {
             asked: None,
             blanked: false,
             rested_at: None,
+            shut,
+            parked: None,
             fastboot,
             port_at,
             transfer,
@@ -1585,6 +1684,73 @@ impl<'a> Pages<'a> {
     /// stands.
     fn turn(&mut self, sleeper: &Sleeper, uevents: &uevent::Listener) -> Result<()> {
         let now = monotonic_ms();
+        // A fold's lid opens or shuts, and the other panel is shown. The panel
+        // not being looked at stays open and scanning, with its backlight off.
+        // Showing it again resumes that same client. Closing it would modeset
+        // the panel from scratch the next time it is chosen.
+        let want = self.cfg.display.folded.is_some() && self.app.state.cover;
+        if want != self.shut {
+            let next = face_of(self.cfg, want);
+            let old_shut = self.shut;
+            // Finish the frame that is on its way before giving the display
+            // up, so the parked client is not left waiting on a flip that will
+            // never arrive.
+            if let Err(e) = self.surface.settle() {
+                eprintln!("the screen being left did not finish its frame: {e:#}");
+            }
+            self.surface.release_master();
+            let resumed = match self.parked.take() {
+                Some((mut shown, light, was)) if was == want => match shown.resume() {
+                    Ok(()) => Some((shown, light)),
+                    Err(e) => {
+                        skyward_sys::kmsg(&format!("the parked screen could not be shown again: {e:#}"))?;
+                        None
+                    }
+                },
+                _ => None,
+            };
+            let from_park = resumed.is_some();
+            let opened = match resumed {
+                Some(pair) => Ok(pair),
+                None => open_face(&next).map(|(shown, light, _, _)| (shown, light)),
+            };
+            match opened {
+                Ok((shown, light)) => {
+                    let (nw, nh) = shown.size();
+                    // The panel being left goes dark only once the one being
+                    // shown is actually open.
+                    let _ = self.backlight.show(None);
+                    let old_surface = std::mem::replace(&mut self.surface, shown);
+                    let old_light = std::mem::replace(&mut self.backlight, light);
+                    self.parked = Some((old_surface, old_light, old_shut));
+                    if let Err(e) = self.inputs.follow(nw, nh, &next.touch) {
+                        skyward_sys::kmsg(&format!("the touchscreen did not follow the lid: {e:#}"))?;
+                    }
+                    self.app.fit(nw, nh, next.density, next.corners);
+                    self.screen = Canvas::new(nw, nh);
+                    Canvas::keep_ready(nw, nh, 3);
+                    self.blanked = false;
+                    self.rested_at = None;
+                    self.shut = want;
+                    skyward_sys::kmsg(&format!(
+                        "the {} screen is showing{}",
+                        if self.shut { "cover" } else { "inner" },
+                        if from_park { " again" } else { "" }
+                    ))?;
+                    eprintln!("display {}", self.surface.describe());
+                }
+                Err(e) => {
+                    skyward_sys::kmsg(&format!("could not switch screens: {e:#}"))?;
+                    // This client gave the display up on the way out. Put it
+                    // back, or the next frame is refused and the recovery
+                    // restarts on the screen it just left.
+                    if let Err(back) = self.surface.resume() {
+                        return Err(back).context("return to the screen that was showing");
+                    }
+                    self.app.state.cover = old_shut;
+                }
+            }
+        }
         if self.leave_at.is_some_and(|at| now >= at) {
             self.leave_at = None;
             power(self.leave)?;

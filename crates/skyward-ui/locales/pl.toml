@@ -621,6 +621,10 @@ both_slots = "Nowa wersja trafia na partycję recovery slotu, który uruchomi si
 reboot_to_use = "Po aktualizacji zrestartuj do recovery, aby korzystać z nowej wersji."
 
 [settings]
+which_screen = "Który ekran"
+screen = "Ekran"
+inner_screen = "Ekran wewnętrzny"
+cover_screen = "Ekran zewnętrzny"
 light_mode = "Tryb jasny"
 dark_mode = "Tryb ciemny"
 brightness = "Jasność"
@@ -883,6 +887,7 @@ in_about = "Ustawienia > O telefonie"
 in_specs = "Ustawienia > O telefonie > Wszystkie parametry"
 
 [search.keys]
+which_screen = "screen display ekran"
 wlan = "siec internet bezprzewodowa"
 dual_boot = "dwa systemy drugi przelaczanie"
 install = "instalacja instaluj flashowanie wgraj paczka"

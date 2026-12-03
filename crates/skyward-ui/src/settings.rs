@@ -24,6 +24,10 @@ const USB_DRIVE: &str = "usb_drive";
 const LOGS: [&str; 2] = ["recovery", "kernel"];
 const LOG_PLACES: [&str; 2] = ["temporary", "storage"];
 
+fn inner_screen() -> String {
+    "inner".to_string()
+}
+
 /// The settings as they are kept. A value missing is the one a recovery
 /// starts with, and one this version does not know is left out.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +59,10 @@ pub struct Settings {
     pub vibration: f32,
     /// A computer connected over USB is offered internal storage.
     pub file_transfer: bool,
+    /// Which panel a fold shows: `inner` or `cover`. A phone with one
+    /// screen keeps `inner`.
+    #[serde(default = "inner_screen")]
+    pub screen: String,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
@@ -134,6 +142,7 @@ impl Settings {
             vibrate: state.vibrate,
             vibration: state.vibration,
             file_transfer: state.file_transfer,
+            screen: if state.cover { "cover" } else { "inner" }.to_string(),
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -196,6 +205,11 @@ impl Settings {
             state.vibration = self.vibration;
         }
         state.file_transfer = self.file_transfer;
+        match self.screen.as_str() {
+            "cover" => state.cover = true,
+            "inner" => state.cover = false,
+            _ => {}
+        }
         state.check_signature = self.install.check_signature;
         state.keep_recovery = self.install.keep_recovery;
         state.backup = picked(&self.backup.parts, &PARTS);

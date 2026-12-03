@@ -183,9 +183,46 @@ mod spr {
     }
 }
 
+/// Copy a full RGBA canvas into a scanout buffer, turning it clockwise by
+/// `rotation` so a panel mounted that far from the way it is held shows the
+/// picture upright. `pitch` is the buffer's stride in bytes. `bgra` stores
+/// red and blue swapped, as some planes scan out. The canvas is the whole
+/// picture, packed tightly, as a recovery frame is.
+pub fn blit(canvas: &Canvas, dst: &mut [u8], pitch: usize, rotation: u16, bgra: bool) {
+    let cw = canvas.w as usize;
+    let ch = canvas.h as usize;
+    let (pw, ph) = match rotation {
+        90 | 270 => (ch, cw),
+        _ => (cw, ch),
+    };
+    let src = &canvas.data;
+    for y in 0..ph {
+        let row = &mut dst[y * pitch..y * pitch + pw * 4];
+        for x in 0..pw {
+            let (cx, cy) = match rotation {
+                // 90° clockwise: the picture's top lands on the panel's right.
+                90 => (y, ch - 1 - x),
+                180 => (pw - 1 - x, ph - 1 - y),
+                // 270° clockwise: the picture's top lands on the panel's left.
+                270 => (cw - 1 - y, x),
+                _ => (x, y),
+            };
+            let i = (cy * cw + cx) * 4;
+            let p = &src[i..i + 4];
+            let px = if bgra {
+                [p[2], p[1], p[0], p[3]]
+            } else {
+                [p[0], p[1], p[2], p[3]]
+            };
+            row[x * 4..x * 4 + 4].copy_from_slice(&px);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas::Canvas;
 
     const ISHTAR: &str = "mode_name=1440x3200x60cmd\nbit_clk_rate=1360000000\ndsc_mode=1\ntopology=sde_dualpipe_dscmerge\n\
                           mode_name=1440x3200x120cmd\nsubmode_idx=1\ndsc_mode=1\ntopology=sde_dualpipe_dscmerge\n\
@@ -196,6 +233,47 @@ mod tests {
         assert_eq!(SdeMode::find(ISHTAR, "1440x3200x120cmd").unwrap(), SdeMode { mixers: 2, dsc: true });
         assert_eq!(SdeMode::find(ISHTAR, "1080x2400x60cmd").unwrap(), SdeMode { mixers: 1, dsc: false });
         assert!(SdeMode::find(ISHTAR, "1440x3200x90cmd").is_err());
+    }
+
+    fn marked(w: u32, h: u32) -> Canvas {
+        let mut c = Canvas::new(w, h);
+        for y in 0..h {
+            for x in 0..w {
+                let i = ((y * w + x) * 4) as usize;
+                c.data[i] = x as u8;
+                c.data[i + 1] = y as u8;
+                c.data[i + 2] = 7;
+                c.data[i + 3] = 255;
+            }
+        }
+        c
+    }
+
+    fn pixel(buf: &[u8], pitch: usize, x: usize, y: usize) -> [u8; 4] {
+        let i = y * pitch + x * 4;
+        buf[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn a_turned_picture_lands_upright_on_the_panel() {
+        // 2×3 picture. 270° clockwise, the turn of the Fold 3's inner panel,
+        // lays it on a 3×2 scanout with the picture's top along the panel's left.
+        let c = marked(2, 3);
+        let pitch = 16;
+        let mut buf = vec![0u8; pitch * 2];
+        blit(&c, &mut buf, pitch, 270, false);
+        let at = |x, y| pixel(&c.data, 8, x, y);
+        assert_eq!(pixel(&buf, pitch, 0, 0), at(1, 0));
+        assert_eq!(pixel(&buf, pitch, 0, 1), at(0, 0));
+        assert_eq!(pixel(&buf, pitch, 2, 0), at(1, 2));
+        assert_eq!(pixel(&buf, pitch, 2, 1), at(0, 2));
+        let mut turned = vec![0u8; pitch * 3];
+        blit(&c, &mut turned, pitch, 90, false);
+        assert_eq!(pixel(&turned, pitch, 2, 0), at(0, 0));
+        assert_eq!(pixel(&turned, pitch, 0, 0), at(0, 2));
+        let mut same = vec![0u8; 8 * 3];
+        blit(&c, &mut same, 8, 0, true);
+        assert_eq!(pixel(&same, 8, 1, 2), [7, 2, 1, 255]);
     }
 }
 
@@ -325,6 +403,54 @@ pub mod kms {
     /// the recovery's screen.
     fn is_panel(interface: connector::Interface) -> bool {
         matches!(interface, connector::Interface::DSI | connector::Interface::EmbeddedDisplayPort | connector::Interface::LVDS)
+    }
+
+    /// Turn off every other built-in panel, so a fold shows the one in use.
+    #[allow(dead_code)]
+    /// A panel already on this CRTC was taken off it by the modeset.
+    fn quiet_other_panels(
+        card: &Card,
+        res: &drm::control::ResourceHandles,
+        ours: connector::Handle,
+        crtc: drm::control::crtc::Handle,
+    ) -> Result<()> {
+        let mut req = atomic::AtomicModeReq::new();
+        let mut any = false;
+        for &h in res.connectors() {
+            if h == ours {
+                continue;
+            }
+            let info = card.get_connector(h, false).context("read connector")?;
+            if !is_panel(info.interface()) {
+                continue;
+            }
+            let Some(encoder) = info.current_encoder() else {
+                continue;
+            };
+            let Some(other) = card.get_encoder(encoder).context("read encoder")?.crtc() else {
+                continue;
+            };
+            if other == crtc {
+                continue;
+            }
+            let props = Props::read(card, other)?;
+            // A CRTC the bootloader never started rejects being turned off.
+            if props.value("ACTIVE")? == 0 {
+                continue;
+            }
+            let conn_props = Props::read(card, h)?;
+            req.add_property(h, conn_props.handle("CRTC_ID")?, property::Value::CRTC(None));
+            req.add_property(other, props.handle("ACTIVE")?, property::Value::Boolean(false));
+            any = true;
+        }
+        if any {
+            // The panel in use is already up. Failing to blank the other one
+            // must not take the recovery down with it.
+            if let Err(e) = commit(card, req, AtomicCommitFlags::ALLOW_MODESET) {
+                eprintln!("the other panels stayed as they were: {e:#}");
+            }
+        }
+        Ok(())
     }
 
     /// Commit without blocking and wait for the flip event, so a commit the
@@ -508,6 +634,12 @@ pub mod kms {
         /// The display came on again in the panel's preferred mode, and the
         /// panel has yet to switch to its fastest.
         slow: bool,
+        /// The kernel mode, which the scanout buffers are.
+        panel_w: u32,
+        panel_h: u32,
+        /// Clockwise turn of the picture onto the panel. [`Self::w`] and
+        /// [`Self::h`] are the picture, swapped from the mode at 90 and 270.
+        rotation: u16,
         w: u32,
         h: u32,
         order: Order,
@@ -516,18 +648,46 @@ pub mod kms {
 
     impl KmsSurface {
         pub fn open(path: &str) -> Result<Self> {
+            Self::open_sized(path, None)
+        }
+
+        /// As [`open`](Self::open), choosing the connected panel whose
+        /// preferred mode is `mode` when one is named. A fold's two panels
+        /// are both connected; the lid says which of them to show.
+        pub fn open_sized(path: &str, mode: Option<(u32, u32)>) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
             let mut panel = None;
+            let mut saw = Vec::new();
             for &h in res.connectors() {
                 let info = card.get_connector(h, true).context("read connector")?;
-                if is_panel(info.interface()) && info.state() == connector::State::Connected {
-                    panel = Some(info);
-                    break;
+                if !(is_panel(info.interface()) && info.state() == connector::State::Connected) {
+                    continue;
                 }
+                let size = info
+                    .modes()
+                    .iter()
+                    .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+                    .map(|m| {
+                        let (w, h) = m.size();
+                        (w as u32, h as u32)
+                    });
+                if let Some(want) = mode {
+                    if size != Some(want) {
+                        if let Some(size) = size {
+                            saw.push(size);
+                        }
+                        continue;
+                    }
+                }
+                panel = Some(info);
+                break;
             }
-            let conn = panel.ok_or_else(|| anyhow!("no connected built-in panel"))?;
+            let conn = panel.ok_or_else(|| match mode {
+                Some((w, h)) => anyhow!("no connected panel whose preferred mode is {w}x{h}; saw {saw:?}"),
+                None => anyhow!("no connected built-in panel"),
+            })?;
             let preferred = conn
                 .modes()
                 .iter()
@@ -744,6 +904,9 @@ pub mod kms {
                 lp,
                 power: Power::On,
                 slow: false,
+                panel_w: w,
+                panel_h: h,
+                rotation: 0,
                 w,
                 h,
                 order,
@@ -755,6 +918,47 @@ pub mod kms {
 
         pub fn describe(&self) -> &str {
             &self.summary
+        }
+
+        /// Give up being the display's master without turning the panel off,
+        /// so another client can light the other panel of a fold. The CRTC
+        /// keeps scanning until this surface is dropped.
+        pub fn release_master(&self) {
+            // DRM_IOCTL_DROP_MASTER = _IO('d', 0x1f)
+            const DROP_MASTER: i32 = 0x641f;
+            unsafe {
+                libc::ioctl(self.card.as_fd().as_raw_fd(), DROP_MASTER, 0);
+            }
+        }
+
+        /// Become the display's master again after [`release_master`], so a
+        /// parked panel can scan out. Opening it made this client master;
+        /// leaving the panel called [`release_master`], and the client that
+        /// then showed the other panel became master. A page flip on the
+        /// parked client is refused until it is master again. A flip
+        /// committed before the park is forgotten: its event belonged to a
+        /// master this client had given up, and waiting on it never finishes.
+        pub fn resume(&mut self) -> Result<()> {
+            // DRM_IOCTL_SET_MASTER = _IO('d', 0x1e)
+            const SET_MASTER: i32 = 0x641e;
+            let rc = unsafe { libc::ioctl(self.card.as_fd().as_raw_fd(), SET_MASTER, 0) };
+            if rc < 0 {
+                return Err(std::io::Error::last_os_error()).context("take the display");
+            }
+            self.flipping = false;
+            Ok(())
+        }
+
+        /// Draw the pages at `rotation` clockwise from the panel's mode, so
+        /// a panel mounted that far from the way the phone is held shows
+        /// them upright. 90 and 270 swap the mode's width and height.
+        pub fn orient(&mut self, rotation: u16) {
+            self.rotation = rotation;
+            if matches!(rotation, 90 | 270) {
+                self.w = self.panel_h;
+                self.h = self.panel_w;
+                self.summary.push_str(&format!(", picture {}x{} turned {rotation}", self.w, self.h));
+            }
         }
 
         pub fn is_on(&self) -> bool {
@@ -859,23 +1063,24 @@ pub mod kms {
             if (canvas.w, canvas.h) != (self.w, self.h) {
                 return Err(anyhow!("canvas {}x{} does not match the display {}x{}", canvas.w, canvas.h, self.w, self.h));
             }
-            let order = self.order;
+            let (pw, ph) = match self.rotation {
+                90 | 270 => (canvas.h, canvas.w),
+                _ => (canvas.w, canvas.h),
+            };
+            if (pw, ph) != (self.panel_w, self.panel_h) {
+                return Err(anyhow!(
+                    "canvas {}x{} turned {} does not fill the panel {}x{}",
+                    canvas.w,
+                    canvas.h,
+                    self.rotation,
+                    self.panel_w,
+                    self.panel_h
+                ));
+            }
             let buf = &self.bufs[self.back];
             let pitch = buffer::Buffer::pitch(&buf.db) as usize;
-            let row = self.w as usize * 4;
             let dst = unsafe { std::slice::from_raw_parts_mut(buf.map, buf.len) };
-            for y in 0..self.h as usize {
-                let src = &canvas.data[y * row..(y + 1) * row];
-                let out = &mut dst[y * pitch..y * pitch + row];
-                match order {
-                    Order::Rgba => out.copy_from_slice(src),
-                    Order::Bgra => {
-                        for (o, s) in out.as_chunks_mut::<4>().0.iter_mut().zip(src.as_chunks::<4>().0) {
-                            *o = [s[2], s[1], s[0], s[3]];
-                        }
-                    }
-                }
-            }
+            super::blit(canvas, dst, pitch, self.rotation, matches!(self.order, Order::Bgra));
             let mut req = atomic::AtomicModeReq::new();
             for &(plane, fb_prop) in &self.planes {
                 req.add_property(plane, fb_prop, property::Value::Framebuffer(Some(buf.fb)));

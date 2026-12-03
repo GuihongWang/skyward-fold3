@@ -616,6 +616,10 @@ both_slots = "La nouvelle version est écrite dans la partition recovery du slot
 reboot_to_use = "Une fois la mise à jour terminée, redémarrez en recovery pour utiliser la nouvelle version."
 
 [settings]
+which_screen = "Quel écran"
+screen = "Écran"
+inner_screen = "Écran intérieur"
+cover_screen = "Écran extérieur"
 light_mode = "Mode clair"
 dark_mode = "Mode sombre"
 brightness = "Luminosité"
@@ -877,6 +881,7 @@ in_about = "Paramètres > À propos du téléphone"
 in_specs = "Paramètres > À propos du téléphone > Spécifications"
 
 [search.keys]
+which_screen = "screen display ecran"
 wlan = "reseau internet sansfil connexion"
 dual_boot = "double demarrage second systeme basculer"
 install = "installer installation flasher rom"

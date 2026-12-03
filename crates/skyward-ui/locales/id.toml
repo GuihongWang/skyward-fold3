@@ -606,6 +606,10 @@ both_slots = "Versi baru ditulis ke partisi recovery slot yang digunakan pada bo
 reboot_to_use = "Setelah diupdate, mulai ulang ke recovery untuk menggunakan versi baru."
 
 [settings]
+which_screen = "Layar mana"
+screen = "Layar"
+inner_screen = "Layar dalam"
+cover_screen = "Layar luar"
 light_mode = "Mode terang"
 dark_mode = "Mode gelap"
 brightness = "Kecerahan"
@@ -865,6 +869,7 @@ in_about = "Setelan > Tentang ponsel"
 in_specs = "Setelan > Tentang ponsel > Semua spesifikasi"
 
 [search.keys]
+which_screen = "screen display layar"
 wlan = "jaringan nirkabel internet"
 dual_boot = "sistem kedua ganda beralih"
 install = "instal pasang paket"

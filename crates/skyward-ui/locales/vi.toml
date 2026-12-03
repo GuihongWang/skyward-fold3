@@ -611,6 +611,10 @@ both_slots = "Phiên bản mới được ghi vào phân vùng recovery của kh
 reboot_to_use = "Sau khi cập nhật, hãy khởi động lại vào recovery để dùng phiên bản mới."
 
 [settings]
+which_screen = "Màn hình nào"
+screen = "Màn hình"
+inner_screen = "Màn hình trong"
+cover_screen = "Màn hình ngoài"
 light_mode = "Chế độ sáng"
 dark_mode = "Chế độ tối"
 brightness = "Độ sáng"
@@ -871,6 +875,7 @@ in_about = "Cài đặt > Về điện thoại"
 in_specs = "Cài đặt > Về điện thoại > Tất cả thông số"
 
 [search.keys]
+which_screen = "screen display man hinh"
 wlan = "mang khongday khong day"
 dual_boot = "khoidongkep khoi dong kep haihethong"
 install = "caidat cai dat flash"

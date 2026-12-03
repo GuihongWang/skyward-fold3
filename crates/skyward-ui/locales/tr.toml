@@ -611,6 +611,10 @@ both_slots = "Yeni sürüm, bir sonraki açılışta kullanılacak slotun recove
 reboot_to_use = "Güncellemeden sonra yeni sürümü kullanmak için kurtarma moduna yeniden başlatın."
 
 [settings]
+which_screen = "Hangi ekran"
+screen = "Ekran"
+inner_screen = "İç ekran"
+cover_screen = "Dış ekran"
 light_mode = "Açık mod"
 dark_mode = "Koyu mod"
 brightness = "Parlaklık"
@@ -871,6 +875,7 @@ in_about = "Ayarlar > Telefon hakkında"
 in_specs = "Ayarlar > Telefon hakkında > Tüm özellikler"
 
 [search.keys]
+which_screen = "screen display ekran"
 wlan = "kablosuz ag internet"
 dual_boot = "cift onyukleme ikinci sistem"
 install = "yukle kur kurulum flashla"

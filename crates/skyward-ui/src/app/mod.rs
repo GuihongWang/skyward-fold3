@@ -269,6 +269,8 @@ pub enum Action {
     Dismiss,
     /// Keep the screen on for this choice in [`SCREEN_OFF`].
     ScreenOff(usize),
+    /// Show the cover screen, or the inner one, on a fold.
+    Panel(bool),
     /// Keep the time zone at this place in [`TIME_ZONES`].
     TimeZone(usize),
     /// Speak this language.
@@ -1270,6 +1272,49 @@ impl App {
     /// leading corners of a page sliding over another.
     pub fn set_screen_corners(&mut self, radius: f32) {
         self.corners = radius;
+    }
+
+    /// Lay the pages out for another panel. A fold calls this when the lid
+    /// opens or shuts. The page stack stays; everything drawn for the
+    /// previous size is dropped, and the next frame draws it again.
+    pub fn fit(&mut self, w: u32, h: u32, px_per_dp: f32, corners: f32) {
+        self.w = w;
+        self.h = h;
+        self.px_per_dp = px_per_dp;
+        self.corners = corners;
+        self.frame = None;
+        self.spots = None;
+        self.button = None;
+        self.chord = None;
+        self.seek = None;
+        self.knob = None;
+        self.adjusting = false;
+        self.height = 0.0;
+        self.drag = Drag::Idle;
+        self.tracker = Tracker::default();
+        self.fling = None;
+        self.glide = None;
+        self.pull = 0.0;
+        self.bounce = None;
+        self.cue = None;
+        self.glow = None;
+        self.morph = None;
+        self.row_press = None;
+        self.row_art = None;
+        self.shown = None;
+        self.turn = None;
+        self.layer = None;
+        self.stale.clear();
+        self.cols = 0;
+        self.backdrop = None;
+        self.dither = None;
+        self.charge_art = None;
+        self.charge_canvas = None;
+        self.titles = None;
+        self.search_words = None;
+        self.chip = None;
+        self.button_chip = None;
+        self.dirty = true;
     }
 
     pub fn theme(&self) -> Theme {

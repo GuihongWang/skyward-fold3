@@ -621,6 +621,10 @@ both_slots = "Нова версія записується в розділ recov
 reboot_to_use = "Після оновлення перезапустіть телефон у режим відновлення, щоб користуватися новою версією."
 
 [settings]
+which_screen = "Який екран"
+screen = "Екран"
+inner_screen = "Внутрішній екран"
+cover_screen = "Зовнішній екран"
 light_mode = "Світла тема"
 dark_mode = "Темна тема"
 brightness = "Яскравість"
@@ -883,6 +887,7 @@ in_about = "Налаштування > Про телефон"
 in_specs = "Налаштування > Про телефон > Усі характеристики"
 
 [search.keys]
+which_screen = "screen display ekran"
 wlan = "merezha vaifai internet bezdrotova"
 dual_boot = "dvi systemy druha podviine zavantazhennia"
 install = "vstanovlennia vstanovyty proshyvka proshyty"
