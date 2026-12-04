@@ -66,10 +66,14 @@ groups = ["root", "system", "wakelock", "graphics"]
 
 # The secure world reaches back into Android through the listeners this
 # daemon registers; without them the key service cannot use any key.
-# /vendor/etc/init/qseecomd.rc starts it as root in drmrpc.
+# /vendor/etc/init/qseecomd.rc starts it as root in drmrpc. Its library
+# folders end in the installed system's: libQSEEComAPI asks for
+# libdmabufheap, which neither the recovery's own nor the vendor
+# partition's folders carry, and Android keeps it in the installed
+# system's.
 [[service]]
 path = "/vendor/bin/qseecomd"
-libraries = ["/system/lib64", "/vendor/lib64"]
+libraries = ["/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_property = "vendor.sys.listeners.registered"
 user = "root"
 groups = ["root", "drmrpc"]
@@ -80,7 +84,7 @@ groups = ["root", "drmrpc"]
 # will take, and a screen lock's keys stay closed.
 [[service]]
 path = "/vendor/bin/hw/android.hardware.security.keymint-service-qti"
-libraries = ["/system/lib64", "/vendor/lib64"]
+libraries = ["/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_service = "android.hardware.security.keymint.IKeyMintDevice/default"
 registers = [
     "android.hardware.security.keymint.IRemotelyProvisionedComponent/default",
@@ -105,7 +109,7 @@ groups = ["system", "readproc"]
 # before it will use a key a screen lock guards.
 [[service]]
 path = "/vendor/bin/hw/android.hardware.gatekeeper@1.0-service-qti"
-libraries = ["/system/lib64", "/vendor/lib64"]
+libraries = ["/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_hardware_service = "android.hardware.gatekeeper@1.0::IGatekeeper/default"
 user = "system"
 groups = ["system"]
@@ -113,7 +117,7 @@ groups = ["system"]
 # The boot control. The phone is usable without it, so it comes last.
 [[service]]
 path = "/vendor/bin/hw/android.hardware.boot@1.2-service"
-libraries = ["/system/lib64", "/vendor/lib64"]
+libraries = ["/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_hardware_service = "android.hardware.boot@1.2::IBootControl/default"
 user = "root"
 groups = ["root"]
@@ -124,8 +128,10 @@ groups = ["root"]
 # a recovery already mounts over /vendor/firmware. The driver then asks
 # for its settings and the MAC address, which that mount covers, so they
 # are given to the loader again: the settings from the vendor partition,
-# the address from persist. wpa_supplicant runs on the recovery's own
-# libraries, with libnl from the vendor interface's bundle. Whether a
+# the address from persist. The supplicant looks for its libraries on the
+# vendor partition first and the recovery's own after it, and finds libnl
+# — which neither carries — in the installed system's folders or the
+# vendor interface's bundle. Whether a
 # network joined reaches the internet is asked of the page Xiaomi's
 # Chinese system asks.
 [wlan]
@@ -137,7 +143,7 @@ firmware = [
 ]
 interface = "wlan0"
 supplicant = "/vendor/bin/hw/wpa_supplicant"
-libraries = ["/vendor/lib64", "/system/lib64"]
+libraries = ["/vendor/lib64", "/system/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
 service = "android.hardware.wifi.supplicant.ISupplicant/default"
 probe = "http://connect.rom.miui.com/generate_204"
 
