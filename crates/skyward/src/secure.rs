@@ -158,8 +158,22 @@ fn describe_hardware(wanted: &[String]) -> Result<String> {
 /// Open the bundle of libraries the phone's own partitions were built
 /// against and give the directory they are in. A phone whose partitions
 /// need no bundle has none to open.
+///
+/// Which build of the vendor interface they were made for comes from
+/// their own build properties rather than from the running ones: a
+/// recovery's init reads the property files of the build the recovery
+/// is made on and never the installed system's vendor build.prop, so
+/// the running property either says nothing of it or says the
+/// recovery's own build's — neither of which is what the installed
+/// vendor programs were built against.
 pub fn libraries() -> Result<Option<PathBuf>> {
-    let Some(version) = skyward_sys::prop(VENDOR_INTERFACE) else { return Ok(None) };
+    let installed = skyward_vab::current_slot()
+        .ok()
+        .flatten()
+        .and_then(|slot| skyward_info::installed_props(slot).ok())
+        .and_then(|props| props.get(VENDOR_INTERFACE).cloned());
+    let version = installed.or_else(|| skyward_sys::prop(VENDOR_INTERFACE));
+    let Some(version) = version else { return Ok(None) };
     Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
 }
 
