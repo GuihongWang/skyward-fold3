@@ -858,6 +858,8 @@ enum Incoming {
 /// the phone restarts into fastboot as from the reboot page; fastbootd asks
 /// for the recovery it runs in. A request that finds the recovery already
 /// where it asks to be, as when the keys left fastboot first, needs nothing.
+/// What `dpy` asks for is the pages' own, and [`Pages::take_in`] takes it
+/// in before it comes here.
 fn answer(request: Request, fastboot: bool) -> Vec<Effect> {
     match (request, fastboot) {
         (Request::Fastboot, false) => vec![Effect::Reboot(Target::Fastboot)],
@@ -1166,16 +1168,71 @@ fn face_of(cfg: &DeviceConfig, shut: bool) -> Face {
     }
 }
 
-fn open_face(face: &Face) -> Result<(KmsSurface, Backlight, u32, u32)> {
-    let mut surface = KmsSurface::open_sized("/dev/dri/card0", face.mode)?;
+/// The backlight of the panel `face` names: a fold's cover has its own,
+/// and a phone with one panel the first backlight there is.
+fn face_backlight(face: &Face) -> Result<Backlight> {
+    if face.backlight.is_empty() {
+        Backlight::open()
+    } else {
+        Backlight::open_named(&face.backlight)
+    }
+}
+
+/// Open the panel `face` names, running it at `hz` frames a second where
+/// that is named, 0 for its fastest. The backlight comes first: one that
+/// will not light is no reason to have taken the display for the panel.
+fn open_face(face: &Face, hz: u32) -> Result<(KmsSurface, Backlight, u32, u32)> {
+    let backlight = face_backlight(face)?;
+    let mut surface = KmsSurface::open_sized("/dev/dri/card0", face.mode, hz)?;
     surface.orient(face.rotation);
     let (w, h) = surface.size();
-    let backlight = if face.backlight.is_empty() {
-        Backlight::open()?
-    } else {
-        Backlight::open_named(&face.backlight)?
-    };
     Ok((surface, backlight, w, h))
+}
+
+/// Open the fold's panel other than the one showing, `shown`, which is
+/// `shut` when it is the cover, and leave it black with its backlight out,
+/// parked for [`Pages::turn`] to bring back when the other panel is
+/// shown. The bootloader may have left that panel showing its logo, which
+/// would sit there burning in while only the other panel is driven. The
+/// display is given up to open it and taken back, so the panel showing
+/// keeps it; a panel that will not open leaves the recovery showing what
+/// it showed, told of in the kernel log by the caller.
+fn park_other(cfg: &DeviceConfig, shut: bool, hz: u32, shown: &mut KmsSurface) -> Result<Option<(KmsSurface, Backlight, bool)>> {
+    if cfg.display.folded.is_none() {
+        return Ok(None);
+    }
+    let other = face_of(cfg, !shut);
+    shown.release_master();
+    let opened = open_face(&other, hz);
+    let (mut parked, mut light, w, h) = match opened {
+        Ok(face) => face,
+        Err(e) => {
+            // The panel would not open; its backlight may still be put out,
+            // so the bootloader's logo does not sit there lighting.
+            if let Ok(mut light) = face_backlight(&other)
+                && let Err(told) = light.show(None)
+            {
+                eprintln!("the backlight of the panel not shown could not be put out: {told:#}");
+            }
+            shown.resume().context("take the display back for the panel showing")?;
+            return Err(e);
+        }
+    };
+    // The frame it holds goes black before its backlight does, so an OLED
+    // that floors the backlight above zero rather than cutting it shows
+    // nothing as it goes out.
+    let black = Canvas::new(w, h);
+    if let Err(e) = parked.present(&black) {
+        eprintln!("the panel not shown could not be shown black: {e:#}");
+    } else if let Err(e) = parked.settle() {
+        eprintln!("the panel not shown did not finish its black frame: {e:#}");
+    }
+    if let Err(e) = light.show(None) {
+        eprintln!("the backlight of the panel not shown could not be put out: {e:#}");
+    }
+    parked.release_master();
+    shown.resume().context("take the display back for the panel showing")?;
+    Ok(Some((parked, light, !shut)))
 }
 
 /// Run the pages. What `request`, read from misc, asks for decides the
@@ -1343,8 +1400,9 @@ impl<'a> Pages<'a> {
         let kept = settings::read()?;
         let shut = cfg.display.folded.is_some()
             && matches!(&kept, skyward_ui::settings::Kept::Settings(s) if s.screen == "cover");
+        let hz = kept.settings().map_or(0, |s| s.hz);
         let initial = face_of(cfg, shut);
-        let (mut surface, backlight, w, h) = open_face(&initial)?;
+        let (mut surface, backlight, w, h) = open_face(&initial, hz)?;
         // A touch controller that follows the panel wakes as the panel goes
         // from rest to running, and at no other time. The recovery service
         // running again finds it as the earlier run left it, at rest where the
@@ -1356,6 +1414,19 @@ impl<'a> Pages<'a> {
             surface.present(&Canvas::new(w, h))?;
             surface.settle()?;
         }
+        // The panel not shown goes black before the pages come up: a fold's
+        // other panel, which the bootloader may have left showing its logo
+        // all this while, is opened, given a black frame with its backlight
+        // put out, and parked as [`Pages::turn`] parks the panel a switch
+        // leaves. One that will not open is left as it stood, told of in the
+        // kernel log.
+        let parked = match park_other(cfg, shut, hz, &mut surface) {
+            Ok(parked) => parked,
+            Err(e) => {
+                skyward_sys::kmsg(&format!("the panel not shown could not be put away: {e:#}"))?;
+                None
+            }
+        };
         eprintln!("display {}", surface.describe());
         let inputs = Inputs::open(w, h, cfg.touch.writes.clone(), &initial.touch)?;
         let started = Instant::now();
@@ -1516,7 +1587,7 @@ impl<'a> Pages<'a> {
             blanked: false,
             rested_at: None,
             shut,
-            parked: None,
+            parked,
             fastboot,
             port_at,
             transfer,
@@ -1698,6 +1769,19 @@ impl<'a> Pages<'a> {
             if let Err(e) = self.surface.settle() {
                 eprintln!("the screen being left did not finish its frame: {e:#}");
             }
+            // The panel being left goes black before it is parked: what is not
+            // looked at must not keep the frame it showed, which on a fold's
+            // other panel may be the bootloader's logo, left there to burn in
+            // while only one panel is driven. One already dark holds a black
+            // frame, put there as its backlight went out.
+            if self.surface.is_on() {
+                self.screen.data.fill(0);
+                if let Err(e) = self.surface.present(&self.screen) {
+                    eprintln!("the screen being left did not go black: {e:#}");
+                } else if let Err(e) = self.surface.settle() {
+                    eprintln!("the screen being left did not finish its black frame: {e:#}");
+                }
+            }
             self.surface.release_master();
             let resumed = match self.parked.take() {
                 Some((mut shown, light, was)) if was == want => match shown.resume() {
@@ -1712,7 +1796,7 @@ impl<'a> Pages<'a> {
             let from_park = resumed.is_some();
             let opened = match resumed {
                 Some(pair) => Ok(pair),
-                None => open_face(&next).map(|(shown, light, _, _)| (shown, light)),
+                None => open_face(&next, self.app.state.hz).map(|(shown, light, _, _)| (shown, light)),
             };
             match opened {
                 Ok((shown, light)) => {
@@ -1723,6 +1807,11 @@ impl<'a> Pages<'a> {
                     let old_surface = std::mem::replace(&mut self.surface, shown);
                     let old_light = std::mem::replace(&mut self.backlight, light);
                     self.parked = Some((old_surface, old_light, old_shut));
+                    // The panel shown runs at the rate asked for, which may
+                    // have been asked for while it was parked.
+                    if let Err(e) = self.surface.set_hz(self.app.state.hz) {
+                        skyward_sys::kmsg(&format!("the panel did not take the refresh asked for: {e:#}"))?;
+                    }
                     if let Err(e) = self.inputs.follow(nw, nh, &next.touch) {
                         skyward_sys::kmsg(&format!("the touchscreen did not follow the lid: {e:#}"))?;
                     }
@@ -2653,7 +2742,29 @@ impl Pages<'_> {
                 Incoming::Drive(drive) => self.app.set_usb_drive(drive),
                 Incoming::Asked(asked) => {
                     skyward_sys::kmsg(&format!("asked on the recovery socket: {asked:?}"))?;
-                    answer(asked, self.fastboot)
+                    match asked {
+                        // `dpy inner` and `dpy cover`, asked the same way the
+                        // panel picker on the settings page asks: the pages
+                        // show the panel asked for, and the choice is kept as
+                        // the setting the next start reads.
+                        Request::Panel(cover) => {
+                            if self.cfg.display.folded.is_some() && cover != self.app.state.cover {
+                                self.app.state.cover = cover;
+                                self.app.refresh();
+                            }
+                            Vec::new()
+                        }
+                        // `dpy hz`, kept the same way, and gone to the panel
+                        // showing at once.
+                        Request::Rate(hz) => {
+                            self.app.state.hz = hz;
+                            if let Err(e) = self.surface.set_hz(hz) {
+                                skyward_sys::kmsg(&format!("the panel did not take {hz} Hz: {e:#}"))?;
+                            }
+                            Vec::new()
+                        }
+                        asked => answer(asked, self.fastboot),
+                    }
                 }
                 Incoming::Input(Event::Touch(t, at)) => self.app.touch(t, &self.fonts, at),
                 Incoming::Input(Event::Key(k, true)) => self.app.key(k, now),

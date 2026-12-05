@@ -141,7 +141,7 @@ fn main() -> Result<()> {
             // among its programs, and its unzip there too, a link to ziptool
             // until it points here; the recovery binary is each of them.
             let (_, recovery) = paths::RECOVERY.rsplit_once('/').expect("the recovery binary is in a folder");
-            for command in paths::COMMANDS {
+            for command in paths::COMMANDS.into_iter().chain(paths::SHELL) {
                 rd.link(command, recovery)?;
             }
             rd.add(paths::SYSTEM_INIT, 0o755, read(&system_init)?)?;

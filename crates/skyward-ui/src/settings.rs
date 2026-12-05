@@ -63,6 +63,9 @@ pub struct Settings {
     /// screen keeps `inner`.
     #[serde(default = "inner_screen")]
     pub screen: String,
+    /// The rate the panel runs at, in frames a second; 0 for its fastest.
+    /// `dpy hz` asks for it, as there is no page for it.
+    pub hz: u32,
     pub install: Install,
     pub backup: Backup,
     pub logs: Logs,
@@ -143,6 +146,7 @@ impl Settings {
             vibration: state.vibration,
             file_transfer: state.file_transfer,
             screen: if state.cover { "cover" } else { "inner" }.to_string(),
+            hz: state.hz,
             install: Install { check_signature: state.check_signature, keep_recovery: state.keep_recovery },
             backup: Backup {
                 parts: names(&state.backup, &PARTS),
@@ -208,6 +212,10 @@ impl Settings {
         match self.screen.as_str() {
             "cover" => state.cover = true,
             "inner" => state.cover = false,
+            _ => {}
+        }
+        match self.hz {
+            0 | 60 | 120 => state.hz = self.hz,
             _ => {}
         }
         state.check_signature = self.install.check_signature;
