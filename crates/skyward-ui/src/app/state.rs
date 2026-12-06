@@ -41,6 +41,10 @@ pub struct State {
     pub has_cover: bool,
     /// Show the cover screen rather than the inner one.
     pub cover: bool,
+    /// The rate the panel runs at, in frames a second; 0 for the panel's
+    /// fastest, which is what a recovery starts at. `dpy hz` asks for it,
+    /// as there is no page for it.
+    pub hz: u32,
     pub reboot: usize,
     /// What the wipe page has chosen, by place in [`WIPES`].
     pub wipe: [bool; WIPES.len()],
@@ -217,6 +221,7 @@ impl Default for State {
             file_transfer: true,
             has_cover: false,
             cover: false,
+            hz: 0,
             reboot: 0,
             wipe: [false; WIPES.len()],
             cache_partition: false,

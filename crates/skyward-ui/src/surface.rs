@@ -284,8 +284,8 @@ pub mod kms {
     use drm::buffer::{self, DrmFourcc, DrmModifier, PlanarBuffer};
     use drm::control::dumbbuffer::DumbBuffer;
     use drm::control::{
-        atomic, connector, framebuffer, plane, property, AtomicCommitFlags, Device as ControlDevice, Event, FbCmd2Flags, ModeTypeFlags, PlaneType,
-        ResourceHandle,
+        atomic, connector, framebuffer, plane, property, AtomicCommitFlags, Device as ControlDevice, Event, FbCmd2Flags, Mode, ModeTypeFlags,
+        PlaneType, ResourceHandle,
     };
     use drm::Device;
     use std::collections::HashMap;
@@ -453,6 +453,25 @@ pub mod kms {
         Ok(())
     }
 
+    /// The mode to run a panel at from among `modes`, which all have the
+    /// panel's size: nearest `hz` frames a second, or the fastest where
+    /// `hz` is 0, which asks for the panel's own fastest. Among equals the
+    /// first listed is taken, as the mode picked at open is.
+    fn at_rate(modes: Vec<Mode>, hz: u32) -> Option<Mode> {
+        let mut at: Option<Mode> = None;
+        for mode in modes {
+            let nearer = match at {
+                None => true,
+                Some(best) if hz == 0 => mode.vrefresh() > best.vrefresh(),
+                Some(best) => mode.vrefresh().abs_diff(hz) < best.vrefresh().abs_diff(hz),
+            };
+            if nearer {
+                at = Some(mode);
+            }
+        }
+        at
+    }
+
     /// Commit without blocking and wait for the flip event, so a commit the
     /// display never completes surfaces as an error instead of an endless
     /// wait.
@@ -590,9 +609,9 @@ pub mod kms {
         Ok(c)
     }
 
-    /// Direct scanout on the built-in panel: its fastest mode on the CRTC
-    /// driving it, three dumb buffers taken in turn on its primary planes,
-    /// and every other connector and plane taken off that CRTC.
+    /// Direct scanout on the built-in panel: the mode it runs at on the
+    /// CRTC driving it, three dumb buffers taken in turn on its primary
+    /// planes, and every other connector and plane taken off that CRTC.
     /// How the display stands.
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum Power {
@@ -618,10 +637,15 @@ pub mod kms {
         crtc: drm::control::crtc::Handle,
         active: property::Handle,
         mode_id: property::Handle,
-        /// The panel's preferred mode, which it comes up in, and its
-        /// fastest, which it switches to after, where that is another.
+        /// The panel's preferred mode, which it comes up in, how many
+        /// frames a second that gives, and the mode it runs in afterwards,
+        /// which is another where the fastest or the rate asked for is.
         preferred: property::Value<'static>,
-        fastest: Option<property::Value<'static>>,
+        preferred_hz: u32,
+        wanted: Option<property::Value<'static>>,
+        /// The rate asked for, in frames a second; 0 for the panel's own
+        /// fastest, which is what a recovery starts at.
+        hz: u32,
         /// The sub-pixel rendering setup the CRTC takes with each mode,
         /// where the panel leaves its sub-pixel rendering to the display.
         spr: Option<(property::Handle, property::Value<'static>)>,
@@ -632,7 +656,7 @@ pub mod kms {
         lp: Option<(property::Handle, u64, u64)>,
         power: Power,
         /// The display came on again in the panel's preferred mode, and the
-        /// panel has yet to switch to its fastest.
+        /// panel has yet to switch to [`Self::wanted`].
         slow: bool,
         /// The kernel mode, which the scanout buffers are.
         panel_w: u32,
@@ -648,13 +672,15 @@ pub mod kms {
 
     impl KmsSurface {
         pub fn open(path: &str) -> Result<Self> {
-            Self::open_sized(path, None)
+            Self::open_sized(path, None, 0)
         }
 
         /// As [`open`](Self::open), choosing the connected panel whose
-        /// preferred mode is `mode` when one is named. A fold's two panels
-        /// are both connected; the lid says which of them to show.
-        pub fn open_sized(path: &str, mode: Option<(u32, u32)>) -> Result<Self> {
+        /// preferred mode is `mode` when one is named, and running it at
+        /// `hz` frames a second where that is named, 0 for its fastest. A
+        /// fold's two panels are both connected; the lid says which of
+        /// them to show.
+        pub fn open_sized(path: &str, mode: Option<(u32, u32)>, hz: u32) -> Result<Self> {
             let card = open_card(path)?;
             let res = card.resource_handles().context("read KMS resources")?;
 
@@ -693,16 +719,15 @@ pub mod kms {
                 .iter()
                 .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
                 .ok_or_else(|| anyhow!("the panel reports no preferred mode"))?;
-            // The fastest refresh at the preferred size, the first listed among
-            // equals: Android scrolls at it, and the 13 Ultra's touch reports
-            // come at the same 120 Hz.
-            let mode = *conn
-                .modes()
-                .iter()
-                .filter(|m| m.size() == preferred.size())
-                .rev()
-                .max_by_key(|m| m.vrefresh())
-                .expect("the preferred mode itself has the preferred size");
+            // The rate asked for at the preferred size, or the fastest
+            // refresh there where none is, the first listed among equals:
+            // Android scrolls at it, and the 13 Ultra's touch reports come
+            // at the same 120 Hz.
+            let mode = at_rate(
+                conn.modes().iter().filter(|m| m.size() == preferred.size()).copied().collect::<Vec<Mode>>(),
+                hz,
+            )
+            .expect("the preferred mode itself has the preferred size");
             let (w, h) = (mode.size().0 as u32, mode.size().1 as u32);
 
             // The CRTC already driving the panel, or the first one an
@@ -867,10 +892,9 @@ pub mod kms {
                 planes.push((*plane, fb_prop));
             }
             // The panel comes up in its preferred mode, then switches to the
-            // fastest, as `to_fastest` says why.
+            // mode it runs in, as `to_wanted` says why.
             commit(&card, req, AtomicCommitFlags::ALLOW_MODESET).context("set the panel mode")?;
-            let fastest = (mode.vrefresh() != preferred.vrefresh()).then_some(blob);
-
+            let wanted = (mode.vrefresh() != preferred.vrefresh()).then_some(blob);
             let ids: Vec<u32> = planes.iter().map(|p| u32::from(p.0)).collect();
             let summary = format!(
                 "{:?} connector {} mode {:?} {w}x{h} {} Hz, crtc {}, planes {ids:?} {:?}{}",
@@ -898,7 +922,9 @@ pub mod kms {
                 active,
                 mode_id,
                 preferred: first,
-                fastest,
+                preferred_hz: preferred.vrefresh(),
+                wanted,
+                hz,
                 spr,
                 conn,
                 lp,
@@ -912,7 +938,7 @@ pub mod kms {
                 order,
                 summary,
             };
-            s.to_fastest()?;
+            s.to_wanted()?;
             Ok(s)
         }
 
@@ -1008,32 +1034,79 @@ pub mod kms {
             Ok(())
         }
 
-        /// Switch a panel that came on again in its preferred mode to its
-        /// fastest. It is called once the backlight is on, which need not
-        /// wait the frames the switch takes.
+        /// Switch a panel that came on again in its preferred mode to the
+        /// mode it runs in. It is called once the backlight is on, which
+        /// need not wait the frames the switch takes.
         pub fn speed_up(&mut self) -> Result<()> {
             if self.slow {
                 self.settle()?;
-                self.to_fastest()?;
+                self.to_wanted()?;
                 self.slow = false;
             }
             Ok(())
         }
 
-        /// The panel, up in its preferred mode, switched to its fastest.
-        /// Powered up in the fast mode directly, the display controller runs
-        /// at the fast rate but the panel keeps its own: the 13 Ultra's sends
-        /// its TE at 60 Hz, and every frame waits two TEs. Switching a
-        /// running panel sends it the commands for the new rate, as Android's
-        /// switches do.
-        fn to_fastest(&self) -> Result<()> {
-            let Some(fastest) = self.fastest else { return Ok(()) };
+        /// Run the panel at `hz` frames a second, or at its fastest where
+        /// `hz` is 0, from the modes its connector reports at the size the
+        /// scanout buffers are. Nothing is done where the panel already
+        /// runs that way. It is the switch [`speed_up`](Self::speed_up)
+        /// makes: a running panel is sent the commands for the new rate,
+        /// as Android's switches are.
+        pub fn set_hz(&mut self, hz: u32) -> Result<()> {
+            if self.hz == hz {
+                return Ok(());
+            }
+            let conn = self.card.get_connector(self.conn, true).context("read connector")?;
+            let modes: Vec<Mode> = conn
+                .modes()
+                .iter()
+                .filter(|m| m.size() == (self.panel_w as u16, self.panel_h as u16))
+                .copied()
+                .collect();
+            let mode = at_rate(modes, hz)
+                .ok_or_else(|| anyhow!("the panel has no mode at {}x{} to run at {hz} Hz", self.panel_w, self.panel_h))?;
+            let blob = self.card.create_property_blob(&mode).context("create mode blob")?;
+            self.hz = hz;
+            if self.power != Power::On {
+                // A panel that is off or resting takes what is wanted when
+                // it comes on again, as [`speed_up`](Self::speed_up) says:
+                // the wake marks it slow, and the mode is set once the
+                // backlight is on. What is wanted is kept even where it is
+                // the preferred mode, for the panel resting may have been
+                // left running at another. A commit now would be one the
+                // display driver has to make while the panel is dark.
+                self.wanted = Some(blob);
+                self.slow = true;
+                return Ok(());
+            }
+            self.wanted = (mode.vrefresh() != self.preferred_hz).then_some(blob);
+            // A frame may still be on its way; the switch waits for it, as
+            // `speed_up` does, so this commit is the one waited on.
+            self.settle()?;
             let mut req = atomic::AtomicModeReq::new();
-            req.add_property(self.crtc, self.mode_id, fastest);
+            req.add_property(self.crtc, self.mode_id, blob);
             if let Some((id, setup)) = self.spr {
                 req.add_property(self.crtc, id, setup);
             }
-            commit(&self.card, req, AtomicCommitFlags::ALLOW_MODESET).context("switch the panel to its fastest refresh")
+            commit(&self.card, req, AtomicCommitFlags::ALLOW_MODESET).context("switch the panel's refresh rate")?;
+            self.slow = false;
+            Ok(())
+        }
+
+        /// The panel, up in its preferred mode, switched to the mode it
+        /// runs in: its fastest, or the rate asked for. Powered up in the
+        /// fast mode directly, the display controller runs at the fast rate
+        /// but the panel keeps its own: the 13 Ultra's sends its TE at 60
+        /// Hz, and every frame waits two TEs. Switching a running panel
+        /// sends it the commands for the new rate, as Android's switches do.
+        fn to_wanted(&self) -> Result<()> {
+            let Some(wanted) = self.wanted else { return Ok(()) };
+            let mut req = atomic::AtomicModeReq::new();
+            req.add_property(self.crtc, self.mode_id, wanted);
+            if let Some((id, setup)) = self.spr {
+                req.add_property(self.crtc, id, setup);
+            }
+            commit(&self.card, req, AtomicCommitFlags::ALLOW_MODESET).context("switch the panel to the refresh it runs at")
         }
     }
 
@@ -1104,7 +1177,7 @@ pub mod kms {
             self.settle()?;
             self.card.atomic_commit(flags, req).context(if self.power == Power::On { "flip" } else { "turn the display on" })?;
             if self.power == Power::Off {
-                self.slow = self.fastest.is_some();
+                self.slow = self.wanted.is_some();
             }
             self.power = Power::On;
             self.flipping = true;

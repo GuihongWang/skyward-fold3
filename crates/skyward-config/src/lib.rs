@@ -28,6 +28,12 @@ pub mod ramdisk {
     /// service binary beside it, which runs the command it is started as.
     pub const COMMANDS: [&str; 5] =
         ["system/bin/7za", "system/bin/avbctl", "system/bin/resetprop", "system/bin/unzip", "system/bin/zstd"];
+    /// The commands a user runs from a shell rather than a script: `dpy`,
+    /// which asks the pages running which of a fold's panels to show and
+    /// at what rate to run it, as the panel picker on the settings page
+    /// does. A link to the recovery service binary beside it, which runs
+    /// the command it is started as.
+    pub const SHELL: [&str; 1] = ["system/bin/dpy"];
     /// The first property file init loads in recovery mode.
     pub const PROP_DEFAULT: &str = "prop.default";
     /// The scheduling profiles libprocessgroup reads.
@@ -697,7 +703,7 @@ mod tests {
     #[test]
     fn the_commands_sit_beside_the_recovery_service_binary() {
         let folder = |path: &str| Path::new(path).parent().map(Path::to_path_buf);
-        for command in ramdisk::COMMANDS {
+        for command in ramdisk::COMMANDS.into_iter().chain(ramdisk::SHELL) {
             assert_eq!(folder(command), folder(ramdisk::RECOVERY), "{command}");
         }
     }

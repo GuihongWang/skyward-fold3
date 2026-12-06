@@ -1,15 +1,23 @@
 use anyhow::{bail, Context, Result};
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::time::Duration;
 
 /// Where init says which descriptor holds the socket it made for the
 /// recovery service.
 const SOCKET_ENV: &str = "ANDROID_SOCKET_recovery";
 
+/// Where that socket lies for a program init did not start, such as the
+/// one `dpy` is, which asks the pages over it from a shell.
+const SOCKET_PATH: &str = "/dev/socket/recovery";
+
 /// How long a program that connected has to send its byte.
 const READ_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The first byte of what `dpy` asks, which a second byte then says the
+/// rest of; adbd and fastbootd's one byte never begins with it.
+const ASKED: u8 = b'd';
 
 /// What a program asks of the recovery over its socket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,15 +26,52 @@ pub enum Request {
     Fastboot,
     /// fastbootd, for `fastboot reboot recovery`.
     Recovery,
+    /// `dpy inner` or `dpy cover`: show the inner panel of a fold, or its
+    /// cover.
+    Panel(bool),
+    /// `dpy hz 60`, `dpy hz 120` or `dpy hz auto`: run the panel at that
+    /// many frames a second, or at its fastest where none is asked for,
+    /// which is 0 here.
+    Rate(u32),
 }
 
 impl Request {
-    fn parse(byte: u8) -> Result<Request> {
-        Ok(match byte {
-            b'f' => Request::Fastboot,
-            b'r' => Request::Recovery,
-            _ => bail!("the recovery socket got {byte:#04x}, which asks for nothing"),
+    fn parse(first: u8, second: u8) -> Result<Request> {
+        Ok(match (first, second) {
+            (b'f', _) => Request::Fastboot,
+            (b'r', _) => Request::Recovery,
+            (ASKED, b'i') => Request::Panel(false),
+            (ASKED, b'c') => Request::Panel(true),
+            (ASKED, b'6') => Request::Rate(60),
+            (ASKED, b'2') => Request::Rate(120),
+            (ASKED, b'a') => Request::Rate(0),
+            (ASKED, _) => bail!("the recovery socket got a display ask of {second:#04x}, which asks for nothing"),
+            (first, _) => bail!("the recovery socket got {first:#04x}, which asks for nothing"),
         })
+    }
+
+    /// What a program writes to ask for this: one byte where adbd and
+    /// fastbootd ask, two where [`ASKED`] begins it.
+    fn asked(self) -> Result<Vec<u8>> {
+        Ok(match self {
+            Request::Fastboot => vec![b'f'],
+            Request::Recovery => vec![b'r'],
+            Request::Panel(cover) => vec![ASKED, if cover { b'c' } else { b'i' }],
+            Request::Rate(0) => vec![ASKED, b'a'],
+            Request::Rate(60) => vec![ASKED, b'6'],
+            Request::Rate(120) => vec![ASKED, b'2'],
+            Request::Rate(hz) => bail!("{hz} Hz is not one the recovery socket asks for; it takes 60, 120 or auto"),
+        })
+    }
+
+    /// Ask the recovery over the socket init made for it, as adbd and
+    /// fastbootd do. Only a program the recovery itself links, `dpy`
+    /// among them, calls this.
+    pub fn ask(self) -> Result<()> {
+        let bytes = self.asked()?;
+        let mut stream = UnixStream::connect(SOCKET_PATH).with_context(|| format!("connect to {SOCKET_PATH}"))?;
+        stream.write_all(&bytes).with_context(|| format!("ask the recovery over {SOCKET_PATH}"))?;
+        Ok(())
     }
 }
 
@@ -72,17 +117,26 @@ impl Control {
             };
             // Some systems hand on the listener's non-blocking mode.
             stream.set_nonblocking(false).context("let the recovery socket's connection block")?;
-            let mut ready = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            match unsafe { libc::poll(&mut ready, 1, READ_TIMEOUT.as_millis() as i32) } {
-                n if n < 0 => return Err(io::Error::last_os_error()).context("wait on the recovery socket's connection"),
-                0 => bail!("a program connected to the recovery socket and sent nothing for {} ms", READ_TIMEOUT.as_millis()),
-                _ => {}
-            }
-            let mut byte = [0u8; 1];
-            stream.read_exact(&mut byte).context("read what was asked on the recovery socket")?;
-            out.push(Request::parse(byte[0])?);
+            let first = take(&mut stream)?;
+            // What `dpy` asks for begins with [`ASKED`] and is finished by
+            // a second byte; what adbd and fastbootd ask is one byte.
+            let second = if first == ASKED { take(&mut stream)? } else { 0 };
+            out.push(Request::parse(first, second)?);
         }
     }
+}
+
+/// The next byte a program that connected sends, within [`READ_TIMEOUT`].
+fn take(stream: &mut UnixStream) -> Result<u8> {
+    let mut ready = libc::pollfd { fd: stream.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    match unsafe { libc::poll(&mut ready, 1, READ_TIMEOUT.as_millis() as i32) } {
+        n if n < 0 => return Err(io::Error::last_os_error()).context("wait on the recovery socket's connection"),
+        0 => bail!("a program connected to the recovery socket and sent nothing for {} ms", READ_TIMEOUT.as_millis()),
+        _ => {}
+    }
+    let mut byte = [0u8; 1];
+    stream.read_exact(&mut byte).context("read what was asked on the recovery socket")?;
+    Ok(byte[0])
 }
 
 #[cfg(test)]
@@ -118,5 +172,32 @@ mod tests {
         UnixStream::connect(&path).unwrap().write_all(b"x").unwrap();
         assert!(control.requests().is_err());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn dpy_asks_for_a_panel_and_a_rate_in_two_bytes() {
+        let path = socket("dpy");
+        let control = Control::over(UnixListener::bind(&path).unwrap()).unwrap();
+        let asks = [
+            Request::Panel(false),
+            Request::Panel(true),
+            Request::Rate(60),
+            Request::Rate(120),
+            Request::Rate(0),
+        ];
+        for ask in asks {
+            // One program at a time: the listener takes four that have not
+            // been read from yet, and this test does not read until it has
+            // asked.
+            let mut stream = UnixStream::connect(&path).unwrap();
+            stream.write_all(&ask.asked().unwrap()).unwrap();
+            assert_eq!(control.requests().unwrap(), vec![ask], "what {ask:?} asked for");
+        }
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_rate_the_socket_cannot_ask_for_is_no_ask() {
+        assert!(Request::Rate(90).asked().is_err(), "the socket asks for 60, 120 or auto only");
     }
 }

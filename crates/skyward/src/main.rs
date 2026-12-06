@@ -1,10 +1,11 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use skyward_config::{ramdisk, DeviceConfig};
 #[cfg(target_os = "android")]
 use skyward_programs::secure::Started;
-use skyward_sys::{bcb, Power};
+use skyward_sys::{bcb, control::Request, Power};
 use skyward_vab::SnapshotState;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 #[cfg(target_os = "android")]
@@ -224,6 +225,33 @@ enum Cmd {
     },
 }
 
+/// `dpy`, which a shell runs as `adb shell dpy inner`: ask the pages
+/// running which of a fold's panels to show, `inner` for the big one the
+/// phone opens to and `cover` for the small one it shuts to, or at what
+/// rate to run it, `dpy hz 60`, `dpy hz 120`, or `dpy hz auto` for the
+/// panel's fastest. The ask goes over the socket init made for the
+/// recovery service, which the pages take in as they turn.
+fn dpy(args: &[OsString]) -> Result<()> {
+    let at = |k: usize| args.get(k).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ask = match (at(0).as_str(), at(1).as_str()) {
+        ("inner", "") => Request::Panel(false),
+        ("cover", "") => Request::Panel(true),
+        ("hz", "60") => Request::Rate(60),
+        ("hz", "120") => Request::Rate(120),
+        ("hz", "auto") => Request::Rate(0),
+        _ => bail!("dpy takes: dpy inner, dpy cover, dpy hz 60, dpy hz 120, dpy hz auto"),
+    };
+    ask.ask()?;
+    match ask {
+        Request::Panel(false) => println!("the inner screen shows"),
+        Request::Panel(true) => println!("the cover screen shows"),
+        Request::Rate(0) => println!("the panel runs at its fastest refresh"),
+        Request::Rate(hz) => println!("the panel runs at {hz} Hz"),
+        Request::Fastboot | Request::Recovery => unreachable!("dpy asks for neither"),
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     // init starts the recovery service by path with no arguments.
     let started_as = std::env::args_os().next().unwrap_or_default();
@@ -235,6 +263,11 @@ fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let Some(code) = skyward_install::commands::run(name, &args) {
         std::process::exit(code);
+    }
+    // A shell runs the commands linked to this binary by their names as
+    // well, `dpy` among them, which asks the pages running what to show.
+    if name == "dpy" {
+        return dpy(&args);
     }
     match Cli::parse().cmd {
         Cmd::Info { config } => info(&config),
