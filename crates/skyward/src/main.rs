@@ -225,21 +225,38 @@ enum Cmd {
     },
 }
 
+/// What `dpy` says it takes, printed as it stands alone, `dpy` with
+/// nothing asked of it, or `dpy help`.
+const USAGE: &str = "\
+dpy asks the pages running which of a fold's panels to show and at what
+rate to run it:
+  dpy inner      show the inner screen
+  dpy cover      show the cover screen
+  dpy hz 60      run the panel at 60 Hz
+  dpy hz 120     run the panel at 120 Hz
+  dpy hz auto    run the panel at its fastest refresh
+  dpy help       show this";
+
 /// `dpy`, which a shell runs as `adb shell dpy inner`: ask the pages
 /// running which of a fold's panels to show, `inner` for the big one the
 /// phone opens to and `cover` for the small one it shuts to, or at what
 /// rate to run it, `dpy hz 60`, `dpy hz 120`, or `dpy hz auto` for the
 /// panel's fastest. The ask goes over the socket init made for the
-/// recovery service, which the pages take in as they turn.
+/// recovery service, which the pages take in as they turn. Asked nothing
+/// or asked what it takes, it says so and asks for nothing.
 fn dpy(args: &[OsString]) -> Result<()> {
     let at = |k: usize| args.get(k).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let ask = match (at(0).as_str(), at(1).as_str()) {
+        ("", "") | ("help", _) => {
+            println!("{USAGE}");
+            return Ok(());
+        }
         ("inner", "") => Request::Panel(false),
         ("cover", "") => Request::Panel(true),
         ("hz", "60") => Request::Rate(60),
         ("hz", "120") => Request::Rate(120),
         ("hz", "auto") => Request::Rate(0),
-        _ => bail!("dpy takes: dpy inner, dpy cover, dpy hz 60, dpy hz 120, dpy hz auto"),
+        _ => bail!("dpy takes: dpy inner, dpy cover, dpy hz 60, dpy hz 120, dpy hz auto; dpy help shows what each does"),
     };
     ask.ask()?;
     match ask {
