@@ -25,6 +25,11 @@ const BUNDLE_LIBS: &str = "lib64";
 /// made for.
 const VENDOR_INTERFACE: &str = "ro.vndk.version";
 
+/// The name a phone keeps that bundle under when it carries only the
+/// one of the build its own partitions were made for, rather than one
+/// that says which build that is.
+const CURRENT_INTERFACE: &str = "com.android.vndk.current";
+
 /// Where a recovery looks for the descriptions of the services the running
 /// system carries, and the one the recovery writes there of the phone's
 /// own.
@@ -174,7 +179,16 @@ pub fn libraries() -> Result<Option<PathBuf>> {
         .and_then(|props| props.get(VENDOR_INTERFACE).cloned());
     let version = installed.or_else(|| skyward_sys::prop(VENDOR_INTERFACE));
     let Some(version) = version else { return Ok(None) };
-    Ok(bundle(&format!("com.android.vndk.v{version}"))?.map(|at| at.join(BUNDLE_LIBS)))
+    // A phone usually names the bundle after the version of the
+    // interface it carries, but some carry only the one whose name says
+    // it is the build's own — babylon, whose interface is 33, is one of
+    // these — and with neither found nothing of the version the vendor
+    // programs were built against reaches their loader.
+    let at = match bundle(&format!("com.android.vndk.v{version}"))? {
+        Some(at) => Some(at),
+        None => bundle(CURRENT_INTERFACE)?,
+    };
+    Ok(at.map(|at| at.join(BUNDLE_LIBS)))
 }
 
 /// Open the bundle of this name where it lies, and give where it is. A
