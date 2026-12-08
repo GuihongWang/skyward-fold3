@@ -60,18 +60,31 @@ pub struct StoredKey {
     /// The hash of the blob whose erasure makes the key unrecoverable.
     /// Directories written without one hash nothing.
     secdiscardable_hash: Vec<u8>,
+    /// Stretching type: "nopassword", "none", or "scrypt" (unsupported).
+    stretching: String,
 }
 
 impl StoredKey {
     pub fn load(dir: &Path) -> Result<StoredKey> {
         let read = |name: &str| fs::read(dir.join(name)).with_context(|| format!("read {}", dir.join(name).display()));
-        let version = fs::read_to_string(dir.join(FN_VERSION)).with_context(|| format!("read {}", dir.join(FN_VERSION).display()))?;
+        let read_str = |name: &str| fs::read_to_string(dir.join(name)).with_context(|| format!("read {}", dir.join(name).display()));
+        let version = read_str(FN_VERSION)?;
         if version.trim() != VERSION {
             bail!("{} is written in layout {}, Skyward reads layout {VERSION}", dir.display(), version.trim());
         }
-        if dir.join(FN_STRETCHING).exists() {
-            bail!("{} was written by an Android too old for Skyward to read", dir.display());
-        }
+        // stretching is ALWAYS written by modern Android vold. Valid values:
+        // "nopassword" (no credential set), "none" (no stretching), "scrypt N r p" (scrypt params).
+        // We accept "nopassword" and "none"; reject anything else.
+        let stretching = if dir.join(FN_STRETCHING).exists() {
+            let s = read_str(FN_STRETCHING)?.trim().to_string();
+            match s.as_str() {
+                "nopassword" | "none" => s,
+                _ => bail!("{} uses unsupported stretching: {}", dir.display(), s),
+            }
+        } else {
+            // Older Android may not write it; treat as "none".
+            "none".to_string()
+        };
         let secdiscardable_hash = match dir.join(FN_SECDISCARDABLE).exists() {
             true => hash_with_prefix(SECDISCARDABLE_PREFIX, &read(FN_SECDISCARDABLE)?),
             false => Vec::new(),
@@ -80,7 +93,7 @@ impl StoredKey {
             true => Some(read(FN_KEY_BLOB)?),
             false => None,
         };
-        Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, secdiscardable_hash })
+        Ok(StoredKey { encrypted: read(FN_ENCRYPTED_KEY)?, key_blob, secdiscardable_hash, stretching })
     }
 
     /// What the wrapping is bound to: the directory's own hash and whatever
@@ -88,7 +101,12 @@ impl StoredKey {
     /// unwrapping fails rather than producing a key that looks usable.
     fn app_id(&self, secret: &[u8]) -> Vec<u8> {
         let mut id = self.secdiscardable_hash.clone();
-        id.extend_from_slice(secret);
+        // stretching semantics (matching AOSP vold):
+        // "nopassword" -> no stretching, stretched = ""
+        // "none"       -> no stretching, stretched = secret
+        if self.stretching != "nopassword" {
+            id.extend_from_slice(secret);
+        }
         id
     }
 
@@ -174,6 +192,7 @@ mod tests {
             encrypted,
             key_blob: None,
             secdiscardable_hash: hash_with_prefix(SECDISCARDABLE_PREFIX, secdiscardable),
+            stretching: "none".to_string(),
         }
     }
 
