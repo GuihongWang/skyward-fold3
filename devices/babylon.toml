@@ -67,13 +67,17 @@ groups = ["root", "system", "wakelock", "graphics"]
 # The secure world reaches back into Android through the listeners this
 # daemon registers; without them the key service cannot use any key.
 # /vendor/etc/init/qseecomd.rc starts it as root in drmrpc. Its library
-# folders end in the installed system's: libQSEEComAPI asks for
+# folders stop short of the installed system's: libQSEEComAPI asks for
 # libdmabufheap, which neither the recovery's own nor the vendor
-# partition's folders carry, and Android keeps it in the installed
-# system's.
+# partition's folders carry, and the bundle of the build the vendor
+# programs were made for -- opened last, after these -- carries it along
+# with libxml2. The installed system's own lib64 may not be searched at
+# all: its libxml2 needs libandroidicu, which lives in an APEX a
+# recovery does not mount, so the loader gives up on the whole program
+# and this daemon never starts.
 [[service]]
 path = "/vendor/bin/qseecomd"
-libraries = ["/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64", "/mnt/system/system/lib64/bootstrap"]
+libraries = ["/system/lib64", "/vendor/lib64", "/mnt/system/system/lib64/bootstrap"]
 ready_property = "vendor.sys.listeners.registered"
 user = "root"
 groups = ["root", "drmrpc"]
