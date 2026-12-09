@@ -100,9 +100,12 @@ groups = ["system", "drmrpc"]
 
 # The directory the phone's hardware services of the older kind register
 # with. A recovery carries none of it, so it is the installed system's own
-# program, running against the installed system's own libraries.
+# program, running against the installed system's own libraries. This phone
+# keeps it in the system partition's own bin, where the phone's /system is
+# the mounted partition's system folder, not in the system_ext partition as
+# other phones keep it.
 [[service]]
-path = "/mnt/system_ext/bin/hwservicemanager"
+path = "/mnt/system/system/bin/hwservicemanager"
 libraries = ["/mnt/system/system/lib64/bootstrap", "/mnt/system/system/lib64", "/mnt/system_ext/lib64"]
 ready_property = "hwservicemanager.ready"
 user = "system"
