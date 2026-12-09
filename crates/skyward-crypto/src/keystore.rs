@@ -246,10 +246,26 @@ mod tests {
         fs::write(dir.join(FN_VERSION), "1").unwrap();
         fs::write(dir.join(FN_ENCRYPTED_KEY), [0u8; 64]).unwrap();
         fs::write(dir.join(FN_STRETCHING), "scrypt 15 8 1").unwrap();
-        assert!(refusal(&dir).contains("too old"), "{}", refusal(&dir));
+        assert!(refusal(&dir).contains("unsupported stretching"), "{}", refusal(&dir));
         fs::remove_file(dir.join(FN_STRETCHING)).unwrap();
         fs::write(dir.join(FN_VERSION), "2").unwrap();
         assert!(refusal(&dir).contains("layout 2"), "{}", refusal(&dir));
+    }
+
+    /// Modern vold writes `nopassword` for a directory no credential guards,
+    /// and binds it to the secdiscardable hash alone: a secret given anyway
+    /// changes nothing about the binding, as AOSP's stretchSecret ignores it.
+    #[test]
+    fn a_directory_that_asks_for_no_password_is_bound_to_no_secret() {
+        let dir = tempdir("nopassword");
+        let key = [0x44u8; 32];
+        fs::write(dir.join(FN_VERSION), "1").unwrap();
+        fs::write(dir.join(FN_SECDISCARDABLE), b"blob").unwrap();
+        fs::write(dir.join(FN_STRETCHING), "nopassword").unwrap();
+        let bound = hash_with_prefix(SECDISCARDABLE_PREFIX, b"blob");
+        fs::write(dir.join(FN_ENCRYPTED_KEY), wrap(&bound, &[6; NONCE_BYTES], &key)).unwrap();
+        let s = StoredKey::load(&dir).unwrap();
+        assert_eq!(s.unwrap(Unwrap::<NoService>::Secret(b"whatever is typed")).unwrap(), key.to_vec());
     }
 
     #[test]
