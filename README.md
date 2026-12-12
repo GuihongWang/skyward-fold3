@@ -114,8 +114,8 @@ phone's model and codename, such as Xiaomi MIX Fold 3 (babylon). Check it agains
 the slot the phone runs from, with the phone in fastboot mode:
 
 ```sh
-unzip skyward-v0.5.4-babylon-OS3.0.304.0.WMVCNXM.zip
-fastboot flash recovery skyward-v0.5.4-babylon-OS3.0.304.0.WMVCNXM.img
+unzip skyward-v0.5.5-babylon-OS3.0.304.0.WMVCNXM.zip
+fastboot flash recovery skyward-v0.5.5-babylon-OS3.0.304.0.WMVCNXM.img
 fastboot reboot recovery
 ```
 
