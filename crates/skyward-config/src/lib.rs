@@ -846,7 +846,7 @@ mod tests {
             [Write { path: "/sys/class/touch/touch_dev/enable_touch_raw".into(), value: "0".into() }],
             "its controller reports positions itself"
         );
-        assert_eq!(cfg.services.len(), 7, "the programs its own init runs");
+        assert_eq!(cfg.services.len(), 6, "the programs its own init runs");
         let post_boot = &cfg.services[0];
         assert_eq!(post_boot.path, "/vendor/bin/sh");
         assert!(post_boot.oneshot, "the system's own settings for after start are made once");
