@@ -13,8 +13,8 @@ pub(crate) const RATE: u32 = 8000;
 /// it, then swings turned over that stop it, so that it does not ring on.
 const DRIVE_SWINGS: f32 = 2.0;
 const BRAKE_SWINGS: f32 = 1.5;
-/// The ticks of the screen going off by the power key, as the phone's own
-/// system plays them on the 17 Ultra, whose motor swings at [`TICKS_HZ`]:
+/// The ticks of the screen going off by the power key, as a phone's own
+/// system plays them, its motor swinging at [`TICKS_HZ`]:
 /// two crisp ticks, the second lighter, each six half-swings at about one
 /// and a half times the motor's frequency. Each half-swing of a tick is its
 /// start, peak and end in milliseconds, its signed share of the full, and

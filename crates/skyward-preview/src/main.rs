@@ -1,5 +1,5 @@
 use anyhow::{anyhow, Result};
-use skyward_config::DeviceConfig;
+use skyward_config::{Cutout, DeviceConfig};
 use skyward_info::{Battery, Boot, Charge, Cpu, DeviceInfo, PatchLevel, Storage};
 use skyward_install::{Failure, Filesystem, ImageKind, Outcome, Place as FlashPlace, Ramdisk, Reflash, Refusal, Stage, Target as FlashTarget};
 use skyward_net::download::{Failure as DownloadFailure, Progress};
@@ -38,15 +38,15 @@ fn lang() -> Lang {
 }
 
 /// What a shell in the recovery writes for a few commands, colours and all.
-const SHELL_SAMPLE: &[u8] = b"ishtar:/ # getprop ro.product.device\r\nishtar\r\n\
-ishtar:/ # ls --color=always /\r\n\
+const SHELL_SAMPLE: &[u8] = b"babylon:/ # getprop ro.product.device\r\nbabylon\r\n\
+babylon:/ # ls --color=always /\r\n\
 \x1b[1;34macct\x1b[0m  \x1b[1;34mapex\x1b[0m  \x1b[1;36mbin\x1b[0m  \x1b[1;34mconfig\x1b[0m  \x1b[1;34mdata\x1b[0m  \x1b[1;34mdev\x1b[0m\r\n\
 \x1b[1;36metc\x1b[0m  \x1b[1;32minit\x1b[0m  \x1b[1;34mmetadata\x1b[0m  \x1b[1;34mmnt\x1b[0m  \x1b[1;34modm\x1b[0m\r\n\
 \x1b[1;34mproc\x1b[0m  \x1b[1;34msys\x1b[0m  \x1b[1;34msystem\x1b[0m  \x1b[1;34mtmp\x1b[0m  \x1b[1;34mvendor\x1b[0m\r\n\
-ishtar:/ # df -h /metadata\r\n\
+babylon:/ # df -h /metadata\r\n\
 Filesystem      Size Used Avail Use% Mounted on\r\n\
 /dev/block/sda9  59M 7.0M   52M  12% /metadata\r\n\
-ishtar:/ # ";
+babylon:/ # ";
 
 /// A script as the editor shows it: an indented line, a comment in
 /// Chinese, and lines long enough to wrap.
@@ -89,7 +89,7 @@ Info: checkpoint state = 46 :  crc compacted_summary orphan_inodes sudden-power-
 \n\
 Done: 38.204116 secs\n";
 
-/// The 13 Ultra's partitions as the filesystem page lists them, its data
+/// The fold's partitions as the filesystem page lists them, its data
 /// partition open or closed.
 fn phone_filesystems(open: bool) -> Vec<FsRow> {
     vec![
@@ -104,7 +104,7 @@ fn phone_filesystems(open: bool) -> Vec<FsRow> {
     ]
 }
 
-/// The systems of a 17 Ultra with a second system installed, HyperOS
+/// The systems of a MIX Fold 3 with a second system installed, HyperOS
 /// starting.
 fn two_systems() -> Overview {
     Overview {
@@ -146,9 +146,12 @@ fn main() -> Result<()> {
         eprintln!("axis {tag}: {min}..{max} (default {def})");
     }
 
-    let cfg = DeviceConfig::load(root.join("devices/nezha.toml"))?;
+    let cfg = DeviceConfig::load(root.join("devices/babylon.toml"))?;
     let (w, h) = (cfg.display.width, cfg.display.height);
     let ppd = cfg.display.density as f32 / 160.0;
+    // How far the camera cuts the picture's top-left corner: the pages
+    // draw the status bar's clock clear of it, as they do on the phone.
+    let cutout = cfg.display.cutout.as_ref().and_then(Cutout::corner_inset).unwrap_or(0) as f32;
     let light = Theme::light(w, h, ppd);
 
     match args.get(2).map(String::as_str) {
@@ -165,7 +168,7 @@ fn main() -> Result<()> {
         _ => {}
     }
 
-    let info = nezha(&cfg);
+    let info = device_info(&cfg);
     let pending = DeviceInfo { snapshot: SnapshotState::Snapshotted, ..info.clone() };
     let pattern = Data::Locked { user: 0, keys: Keys::Pattern, checking: false };
     // Whole pages, the way a long screenshot shows them. The About page's
@@ -186,6 +189,7 @@ fn main() -> Result<()> {
     ];
     for (name, screen, dark, info, data, pattern) in shots {
         let mut app = App::new(screen, w, h, ppd);
+        app.set_cutout(cutout);
         app.state.lang = lang;
         app.state.dark = dark;
         app.state.data = data;
@@ -196,7 +200,7 @@ fn main() -> Result<()> {
     }
 
     // The screen kept on, which warns about burn-in.
-    let mut app = opened(Screen::ScreenOff, w, h, ppd);
+    let mut app = opened(Screen::ScreenOff, w, h, ppd, cutout);
     app.state.dark = true;
     app.state.screen_off = SCREEN_OFF.iter().position(Option::is_none).expect("one choice keeps the screen on");
     let path = out.join("14-screen-off-never-dark.png");
@@ -207,7 +211,7 @@ fn main() -> Result<()> {
     let recovery = ImageKind::Boot { kernel: false, ramdisk: Ramdisk::Recovery };
     let slotted = |name: &str| FlashTarget { name: name.into(), place: FlashPlace::Slotted };
     // A filesystem image named for vendor, which fits every logical
-    // partition of a Xiaomi 13 Ultra.
+    // partition of a Xiaomi MIX Fold 3.
     let logical: Vec<FlashTarget> = ["vendor", "odm", "product", "system", "system_dlkm", "system_ext", "vendor_dlkm", "mi_ext"]
         .map(|name| FlashTarget { name: name.into(), place: FlashPlace::Logical })
         .to_vec();
@@ -320,7 +324,7 @@ fn main() -> Result<()> {
         ("201-sideload-system-installed", false, Install::Finished { outcome: Outcome::SystemInstalled { name: "Ubuntu Touch".into() }, damage: None }),
     ];
     for (name, dark, install) in installing {
-        let mut app = opened(Screen::Installing, w, h, ppd);
+        let mut app = opened(Screen::Installing, w, h, ppd, cutout);
         app.state.dark = dark;
         app.state.install = install;
         let path = out.join(format!("{name}.png"));
@@ -341,7 +345,7 @@ fn main() -> Result<()> {
         ("17-mount-light-update-pending", false, &pending, None, &["product", "system_ext"]),
     ];
     for (name, dark, info, failure, unmounted) in mounting {
-        let mut app = opened(Screen::Mount, w, h, ppd);
+        let mut app = opened(Screen::Mount, w, h, ppd, cutout);
         app.state.dark = dark;
         app.set_mounts(Ok(sample_mounts(unmounted)));
         if let Some(failure) = failure {
@@ -400,7 +404,7 @@ fn main() -> Result<()> {
         app.set_files("/sdcard/Download".into(), Ok(sample_download()), LISTED);
         app.state.file = sample_download().into_iter().find(|e| e.name == name);
     };
-    let ota = "/sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip";
+    let ota = "/sdcard/Download/OTA_babylon_OS3.0.304.0.WMVCNXM_20260412_full_package_signed_for_recovery_install.zip";
     let copying = || FileTask::Copy { path: ota.into(), into: "/sdcard/Skyward".into() };
     let from_storage = |app: &mut App, install: Install| {
         app.state.source = Source::File(Place::Storage);
@@ -412,7 +416,7 @@ fn main() -> Result<()> {
         let mut lines = vec![
             " ",
             "******************************",
-            "  Example ROM 2.1 for ishtar",
+            "  Example ROM 2.1 for babylon",
             "******************************",
             " ",
             "- 正在检查设备型号",
@@ -430,7 +434,7 @@ fn main() -> Result<()> {
     };
     let script = |app: &mut App, install: Install, failed: bool| {
         from_storage(app, install);
-        app.state.package_name = Some("ExampleROM-2.1-ishtar.zip".into());
+        app.state.package_name = Some("ExampleROM-2.1-babylon.zip".into());
         app.state.script_output = said(failed);
     };
     let usb_page = Screen::Choose(Place::UsbDrive);
@@ -453,7 +457,7 @@ fn main() -> Result<()> {
         ("19-choose-usb-light", usb_page, false, &|app| {
             app.set_usb_drive(Some(UsbDrive::Shown));
             let made = 1_790_380_800;
-            let rows = vec![folder("ROMs", 4, made), file("boot.img", 100_663_296, made), file("ishtar-ota-OS3.0.306.0.WMACNXM.zip", 7_103_043_868, made)];
+            let rows = vec![folder("ROMs", 4, made), file("boot.img", 100_663_296, made), file("babylon-ota-OS3.0.304.0.WMVCNXM.zip", 7_103_043_868, made)];
             app.set_place(Place::UsbDrive, String::new(), Ok(rows), LISTED);
         }),
         ("20-install-usb-checking", Screen::Installing, false, &|app| {
@@ -477,7 +481,7 @@ fn main() -> Result<()> {
             from_storage(app, Install::Finished { outcome: Outcome::Refused(Refusal::Unknown), damage: None })
         }),
         ("20-install-storage-failed", Screen::Installing, false, &|app| {
-            let gone = "read /sdcard/Download/OTA_ishtar_OS3.0.305.0.WMACNXM.zip: Input/output error (os error 5)";
+            let gone = "read /sdcard/Download/OTA_babylon_OS3.0.304.0.WMVCNXM.zip: Input/output error (os error 5)";
             from_storage(app, Install::Finished { outcome: Outcome::Failed(Failure::Unreadable(gone.into())), damage: Some(Damage::System) })
         }),
         ("20-install-script-confirming", Screen::Installing, false, &|app| {
@@ -732,7 +736,7 @@ fn main() -> Result<()> {
             app.part_at(1);
         }),
         ("168-installing-light-asked-locked", Screen::Home, false, &|app| {
-            app.start_asked(false, "/sdcard/Download/ishtar-ota_full-OS3.0.308.0.WMACNXM-user-16.0.zip".into());
+            app.start_asked(false, "/sdcard/Download/babylon-ota_full-OS3.0.304.0.WMVCNXM-user-16.0.zip".into());
             app.asked_locked(0, 0);
         }),
         ("169-installing-dark-asked-opening", Screen::Home, true, &|app| {
@@ -780,9 +784,9 @@ fn main() -> Result<()> {
             app.part_work_ended(Ok(()), 0);
         }),
         ("178-file-info-light-package", Screen::FileInfo, false, &|app| {
-            in_download(app, "OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip")
+            in_download(app, "OTA_babylon_OS3.0.304.0.WMVCNXM_20260412_full_package_signed_for_recovery_install.zip")
         }),
-        ("179-file-info-dark-image", Screen::FileInfo, true, &|app| in_download(app, "skyward-recovery-ishtar.img")),
+        ("179-file-info-dark-image", Screen::FileInfo, true, &|app| in_download(app, "skyward-recovery-babylon.img")),
         ("180-install-opened-light-checking", Screen::Installing, false, &|app| {
             app.state.source = Source::Opened { drive: false };
             app.state.install = Install::Checking { size: 7_014_220_000, stage: None };
@@ -892,7 +896,7 @@ fn main() -> Result<()> {
         ("75-terminal-light-ended", Screen::Terminal, false, &|app| {
             let (rows, cols) = app.term_size(&fonts);
             app.term_started(rows, cols);
-            app.term_output(b"ishtar:/ # exit\r\n");
+            app.term_output(b"babylon:/ # exit\r\n");
             app.term_ended(TermEnd::Exited(0));
         }),
         ("55-language-light", Screen::Language, false, &|_| {}),
@@ -1058,7 +1062,7 @@ fn main() -> Result<()> {
         }),
     ];
     for (name, screen, dark, set) in pages {
-        let mut app = opened(screen, w, h, ppd);
+        let mut app = opened(screen, w, h, ppd, cutout);
         app.state.dark = dark;
         set(&mut app);
         let path = out.join(format!("{name}.png"));
@@ -1161,7 +1165,7 @@ fn main() -> Result<()> {
         }),
     ];
     for (name, screen, dark, act) in moments {
-        let mut app = opened(screen, w, h, ppd);
+        let mut app = opened(screen, w, h, ppd, cutout);
         app.set_screen_corners(cfg.display.corner_radius as f32);
         app.state.dark = dark;
         app.frame(&fonts, &info);
@@ -1186,6 +1190,7 @@ fn main() -> Result<()> {
     let wanting = DeviceInfo { battery, snapshot: SnapshotState::Snapshotted, ..info.clone() };
     for (name, dark) in [("188-home-notices-light", false), ("189-home-notices-dark", true)] {
         let mut app = App::new(Screen::Home, w, h, ppd);
+        app.set_cutout(cutout);
         app.state.lang = lang;
         app.state.dark = dark;
         app.set_boot_slots(Ok(BootSlots { active: Slot::A, bootable: [true, true], successful: [true, true] }));
@@ -1312,7 +1317,7 @@ fn swipe_in(app: &mut App, f: &Fonts, info: &DeviceInfo, x: f32) -> u64 {
     64
 }
 
-/// The slot's partitions on a Xiaomi 13 Ultra, in the order super lists
+/// The slot's partitions on a Xiaomi MIX Fold 3, in the order super lists
 /// them and where the recovery mounts them, all mounted but `unmounted`.
 /// The touch programs run from odm.
 fn sample_mounts(unmounted: &[&str]) -> Vec<MountRow> {
@@ -1356,7 +1361,7 @@ fn file(name: &str, size: u64, modified: i64) -> FileRow {
     FileRow { name: name.into(), kind: FileKind::File, size, modified, mode: 0o100_644, uid: 0, gid: 0 }
 }
 
-/// Part of the root folder of a Xiaomi 13 Ultra, as `ls -la /` lists it,
+/// Part of the root folder of a Xiaomi MIX Fold 3, as `ls -la /` lists it,
 /// in the file manager's order.
 fn sample_root() -> Vec<FileRow> {
     let made = RAMDISK_TIME;
@@ -1388,9 +1393,9 @@ fn sample_download() -> Vec<FileRow> {
         folder("安装包", 68, this_year),
         file("1d9bf122-130e-4db7-ae55-460c84819f0e.pdf", 1_090_000, this_year),
         file("2021一带一路暨金砖大赛之物联网技术及其在智慧城市与工业互联网领域的应用创新赛表彰文件.pdf", 634_960, earlier),
-        file("OTA_ishtar_OS3.0.305.0.WMACNXM_20260412_full_package_signed_for_recovery_install.zip", 7_014_220_000, this_year),
+        file("OTA_babylon_OS3.0.304.0.WMVCNXM_20260412_full_package_signed_for_recovery_install.zip", 7_014_220_000, this_year),
         file("README.txt", 900, today),
-        file("skyward-recovery-ishtar.img", 104_857_600, today),
+        file("skyward-recovery-babylon.img", 104_857_600, today),
     ]
 }
 
@@ -1401,7 +1406,7 @@ fn sample_types() -> Vec<FileRow> {
     let mut rows: Vec<FileRow> = [
         ("boot.img", 100_663_296),
         ("IMG_20261021_143005.jpg", 4_812_000),
-        ("update-ishtar.zip", 1_402_000_000),
+        ("update-babylon.zip", 1_402_000_000),
         ("app-release.apk", 11_300_000),
         ("recovery.log", 486_000),
         ("VID_20261020_201512.mp4", 182_400_000),
@@ -1420,7 +1425,7 @@ fn sample_types() -> Vec<FileRow> {
     rows
 }
 
-/// A Xiaomi 13 Ultra's /system/bin: programs, and the links to toybox that
+/// The MIX Fold 3's /system/bin: programs, and the links to toybox that
 /// stand for its commands, in the file manager's order.
 fn sample_bin() -> Vec<FileRow> {
     let programs = [
@@ -1453,7 +1458,7 @@ fn sample_bin() -> Vec<FileRow> {
     rows
 }
 
-/// Networks in range, as the 13 Ultra's supplicant found them on
+/// Networks in range, as the MIX Fold 3's supplicant found them on
 /// 2026-10-22, the strongest of each.
 fn nearby() -> Vec<Network> {
     let n = |name: &str, signal: i32, frequency: u32, also: Option<u32>, security: Security| {
@@ -1487,7 +1492,7 @@ fn joined(stage: Joining) -> Wlan {
     Wlan { power: Power::On, networks: n, joined: Some(j) }
 }
 
-/// What a home router gave the 13 Ultra.
+/// What a home router gave the MIX Fold 3.
 fn router_link() -> Link {
     use std::net::Ipv4Addr;
     Link {
@@ -1504,13 +1509,13 @@ fn router_link() -> Link {
     }
 }
 
-/// A newer system than the 17 Ultra's own, as the update server tells of
+/// A newer system than the MIX Fold 3's own, as the update server tells of
 /// one.
 fn newest() -> Release {
     Release {
-        version: "OS4.0.6.0.XPACNXM".into(),
-        name: "nezha-ota_full-OS4.0.6.0.XPACNXM-user-17.0-3f2a9c81d4.zip".into(),
-        urls: vec!["https://ultimateota.d.miui.com/OS4.0.6.0.XPACNXM/nezha-ota_full-OS4.0.6.0.XPACNXM-user-17.0-3f2a9c81d4.zip".into()],
+        version: "OS3.0.306.0.WMVCNXM".into(),
+        name: "babylon-ota_full-OS3.0.306.0.WMVCNXM-user-16.0-3f2a9c81d4.zip".into(),
+        urls: vec!["https://ultimateota.d.miui.com/OS3.0.306.0.WMVCNXM/babylon-ota_full-OS3.0.306.0.WMVCNXM-user-16.0-3f2a9c81d4.zip".into()],
         md5: "3f2a9c81d4e05b7a6c1e9d2f8b7a6c5d".into(),
         size: "7.1G".into(),
         length: Some(7_572_375_802),
@@ -1524,15 +1529,15 @@ fn online(app: &mut App) {
 }
 
 /// A newer release of Skyward than the one running, as GitHub tells of it,
-/// with its zip for the 17 Ultra.
+/// with its zip for the MIX Fold 3.
 fn skyward_newest() -> Newest {
     Newest {
         version: "0.1.4".into(),
         newer: true,
         build: Some(Build {
-            name: "skyward-v0.1.4-nezha-OS4.0.4.0.XPACNXM.zip".into(),
+            name: "skyward-v0.1.4-babylon-OS3.0.304.0.WMVCNXM.zip".into(),
             url: "https://api.github.com/repos/kirklin/skyward/releases/assets/719751747".into(),
-            link: "https://github.com/kirklin/skyward/releases/download/v0.1.4/skyward-v0.1.4-nezha-OS4.0.4.0.XPACNXM.zip".into(),
+            link: "https://github.com/kirklin/skyward/releases/download/v0.1.4/skyward-v0.1.4-babylon-OS3.0.304.0.WMVCNXM.zip".into(),
             size: 43_145_196,
             sha256: "9f6165079529418d8f6635beddfdd9abf9a70c89d69eb467a9922b0db69bfaf1".into(),
         }),
@@ -1548,8 +1553,9 @@ fn skyward_online(app: &mut App) {
 
 /// A page as most previews show it: on a phone whose data partition is
 /// open, its owner's own files with it.
-fn opened(screen: Screen, w: u32, h: u32, ppd: f32) -> App {
+fn opened(screen: Screen, w: u32, h: u32, ppd: f32, cutout: f32) -> App {
     let mut app = App::new(screen, w, h, ppd);
+    app.set_cutout(cutout);
     app.state.lang = lang();
     app.state.data = Data::Open;
     app.set_now(LISTED);
@@ -1587,19 +1593,19 @@ fn whole_page(app: &mut App, f: &Fonts, info: &DeviceInfo) -> Canvas {
     c
 }
 
-/// Xiaomi 17 Ultra by Leica as `skyward info` read it on 2026-10-18 (the
-/// config supplies the SoC name, panel and screen size).
-fn nezha(cfg: &DeviceConfig) -> DeviceInfo {
+/// Xiaomi MIX Fold 3 as `skyward info` read it on 2026-10-18 (the config
+/// supplies the model, SoC name, panel and screen size).
+fn device_info(cfg: &DeviceConfig) -> DeviceInfo {
     DeviceInfo {
-        model: "Xiaomi 17 Ultra by Leica".into(),
+        model: cfg.device.model.clone(),
         codename: cfg.device.codename.clone(),
         soc: cfg.device.soc.clone(),
-        cpu: Cpu { cores: 8, max_khz: Some(4_608_000) },
+        cpu: Cpu { cores: 8, max_khz: Some(3_187_200) },
         ram_kib: 15_472_464,
         panel: Some((cfg.display.width, cfg.display.height)),
         screen: cfg.display.diagonal,
-        os_version: Some("OS4.0.4.0.XPACNXM".into()),
-        android: Some("17".into()),
+        os_version: Some("OS3.0.304.0.WMVCNXM".into()),
+        android: Some("16".into()),
         locale: Some("zh-CN".into()),
         time_zone: Some("Asia/Shanghai".into()),
         security_patch: Some(PatchLevel { year: 2026, month: 10, day: 1 }),

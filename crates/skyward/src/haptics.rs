@@ -15,7 +15,7 @@ const FF_PERIODIC: u16 = 0x51;
 const FF_CUSTOM: u16 = 0x5d;
 
 /// The ticks play at this share of the drive the driver gives samples at in
-/// full, whatever the slider says: the 17 Ultra's own system plays them at
+/// full, whatever the slider says: a phone's own system plays them at
 /// 3527 mV of the 8500 mV its device tree gives.
 const TICKS_STRENGTH: f32 = 0.415;
 /// How long the ticks stay loaded once their samples have run out, as the

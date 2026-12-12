@@ -60,7 +60,7 @@ struct Cli {
 enum Cmd {
     /// Print what the About page shows, plus a partition summary.
     Info {
-        /// Device configuration, e.g. devices/nezha.toml.
+        /// Device configuration, e.g. devices/babylon.toml.
         #[arg(long)]
         config: String,
     },
@@ -574,8 +574,7 @@ fn load_modules(cfg: &DeviceConfig, names: &[String]) -> Result<Vec<PathBuf>> {
 /// partitions its own programs and drivers use where it mounts them, load
 /// the configured kernel modules, hand the files the phone's init hands
 /// over as it boots to their accounts, and start the phone's own programs,
-/// read from the partitions just mounted: on the 13 Ultra, the touchscreen
-/// driver and the touch processing. Of the programs the configuration
+/// read from the partitions just mounted. Of the programs the configuration
 /// names, only those this phone's build of the hardware runs are started.
 /// The programs that use the phone's keys come after them, as `found`
 /// among the phone's partitions: where what the partitions say could not

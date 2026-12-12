@@ -1195,6 +1195,10 @@ pub struct App {
     backdrop: Option<Canvas>,
     /// How round the screen's corners are, in pixels.
     corners: f32,
+    /// How far the panel's picture is cut away for the camera at its
+    /// top-left corner, in pixels; 0 for a panel with none. The status
+    /// bar's clock is moved to the right of it.
+    cutout: f32,
     dirty: bool,
     w: u32,
     h: u32,
@@ -1261,6 +1265,7 @@ impl App {
             cols: 0,
             backdrop: None,
             corners: 0.0,
+            cutout: 0.0,
             dirty: true,
             w,
             h,
@@ -1272,6 +1277,13 @@ impl App {
     /// leading corners of a page sliding over another.
     pub fn set_screen_corners(&mut self, radius: f32) {
         self.corners = radius;
+    }
+
+    /// How far the camera cuts the panel's picture away at its top-left
+    /// corner, in pixels; 0 for a panel with none. A fold calls this for
+    /// the panel it shows, alongside [`Self::fit`].
+    pub fn set_cutout(&mut self, right: f32) {
+        self.cutout = right;
     }
 
     /// Lay the pages out for another panel. A fold calls this when the lid
@@ -1318,11 +1330,15 @@ impl App {
     }
 
     pub fn theme(&self) -> Theme {
-        if self.state.dark {
+        let mut t = if self.state.dark {
             Theme::dark(self.w, self.h, self.px_per_dp)
         } else {
             Theme::light(self.w, self.h, self.px_per_dp)
-        }
+        };
+        // A camera hole cut out of the picture's top-left corner: the
+        // clock starts clear of it, with a little room past its edge.
+        t.m.status_x = t.m.status_x.max(self.cutout + t.m.dp(8.0));
+        t
     }
 
     pub fn screen(&self) -> Screen {
@@ -1649,5 +1665,26 @@ impl App {
         self.shown = None;
         self.layer = None;
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The MIX Fold 3's inner panel, whose camera is cut out of the
+    /// picture's top-left corner: the status bar's clock starts to the
+    /// right of the hole, and a panel without one keeps the clock where
+    /// it stood.
+    #[test]
+    fn the_clock_keeps_clear_of_a_hole_in_the_top_left_corner() {
+        let mut app = App::new(Screen::Home, 1916, 2160, 2.75);
+        let plain = app.theme().m.status_x;
+        app.set_cutout(160.0);
+        let m = app.theme().m;
+        assert_eq!(m.status_x, 160.0 + m.dp(8.0), "past the hole's edge with a little room");
+        assert!(m.status_x > plain, "moved right from where it stood: {plain}");
+        app.set_cutout(0.0);
+        assert_eq!(app.theme().m.status_x, plain, "a panel with no hole keeps the clock where it was");
     }
 }

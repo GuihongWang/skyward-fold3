@@ -18,7 +18,7 @@ use crate::wlan;
 use anyhow::{anyhow, ensure, Context, Result};
 use skyward_block::fsck::Fixed;
 use skyward_block::{fstab, mount, probe};
-use skyward_config::{DeviceConfig, Service};
+use skyward_config::{Cutout, DeviceConfig, Service};
 use skyward_crypto::data::{Closed, Opened};
 use skyward_install::asked::{self, Needs};
 use skyward_install::{Detach, Installer, Options};
@@ -1141,6 +1141,16 @@ struct Face {
     backlight: String,
     density: f32,
     corners: f32,
+    /// How far the camera cuts the panel's picture away at its top-left
+    /// corner, in pixels; 0 when there is none.
+    cutout: f32,
+}
+
+/// How far the camera cuts a panel's picture away at its top-left corner,
+/// in pixels; 0 for a panel with none, or one whose hole is anywhere else
+/// in the picture and so keeps clear of the status bar by itself.
+fn cutout_inset(cutout: Option<&Cutout>) -> f32 {
+    cutout.and_then(Cutout::corner_inset).unwrap_or(0) as f32
 }
 
 fn face_of(cfg: &DeviceConfig, shut: bool) -> Face {
@@ -1156,6 +1166,7 @@ fn face_of(cfg: &DeviceConfig, shut: bool) -> Face {
             backlight: cover.backlight.clone(),
             density: density as f32 / 160.0,
             corners: cover.corner_radius as f32,
+            cutout: cutout_inset(cover.cutout.as_ref()),
         };
     }
     Face {
@@ -1165,6 +1176,7 @@ fn face_of(cfg: &DeviceConfig, shut: bool) -> Face {
         backlight: open.backlight.clone(),
         density: open.density as f32 / 160.0,
         corners: open.corner_radius as f32,
+        cutout: cutout_inset(open.cutout.as_ref()),
     }
 }
 
@@ -1461,6 +1473,7 @@ impl<'a> Pages<'a> {
         };
         let mut app = App::new(first, w, h, initial.density);
         app.set_screen_corners(initial.corners);
+        app.set_cutout(initial.cutout);
         // The settings kept from the starts before are back before the first
         // frame, and before file transfer starts with its switch and the time
         // zone. The pages speak the language chosen then, or else the one the
@@ -1816,6 +1829,7 @@ impl<'a> Pages<'a> {
                         skyward_sys::kmsg(&format!("the touchscreen did not follow the lid: {e:#}"))?;
                     }
                     self.app.fit(nw, nh, next.density, next.corners);
+                    self.app.set_cutout(next.cutout);
                     self.screen = Canvas::new(nw, nh);
                     Canvas::keep_ready(nw, nh, 3);
                     self.blanked = false;
